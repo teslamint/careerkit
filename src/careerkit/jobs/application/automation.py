@@ -206,6 +206,17 @@ class AutomationService:
             )
 
         try:
+            if (
+                self.resume_state is not None
+                and not parsed.dry_run
+                and not parsed.resume
+                and not parsed.search_only
+            ):
+                # An ordinary run keeps pending work an earlier run left behind.
+                # Read it before search persists seen keys: an unreadable file then
+                # fails the run before new postings are marked as seen.
+                # Legacy .auto_state files stay a --resume-only fallback.
+                pending_before_run = self.resume_state.load_pending_urls(include_legacy=False)
             if parsed.resume:
                 if self.resume_state is None:
                     return finish(
@@ -267,10 +278,6 @@ class AutomationService:
                 return finish(0)
 
             if self.resume_state is not None and not parsed.dry_run:
-                if not parsed.resume:
-                    # An ordinary run keeps pending work an earlier run left behind.
-                    # Legacy .auto_state files stay a --resume-only fallback.
-                    pending_before_run = self.resume_state.load_pending_urls(include_legacy=False)
                 self.resume_state.save_pending_urls(
                     _dedupe_urls((*pending_before_run, *urls, *resume_remainder))
                 )
@@ -1764,8 +1771,10 @@ def _job_key_from_url(url: str) -> JobKey | None:
 
 
 def _url_identity(url: str) -> str:
+    # Separate namespaces, so raw text that reads like a job key never matches
+    # the identity of a parsed job URL.
     key = _job_key_from_url(url)
-    return f"{key.platform}:{key.job_id}" if key is not None else url
+    return f"key:{key.platform}:{key.job_id}" if key is not None else f"url:{url}"
 
 
 def _dedupe_urls(urls: Sequence[str]) -> tuple[str, ...]:

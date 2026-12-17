@@ -34,6 +34,7 @@ from careerkit.jobs.application.automation import (
     _COMPANY_INFO_MISSING,
     _COMPANY_INFO_INCOMPLETE,
     _enrichment_context_with_fetched_facts,
+    _dedupe_urls,
     _job_key_from_url,
     _render_json,
 )
@@ -5033,6 +5034,39 @@ def test_ordinary_run_keeps_earlier_pending_url_that_extraction_skipped() -> Non
 
     assert state.saved[-1] == (_BATCH[0],)
     assert state.cleared == 0
+
+
+def test_unreadable_pending_state_fails_before_search_marks_postings_seen() -> None:
+    class UnreadableState(FakeResumeState):
+        def load_pending_urls(self, *, include_legacy: bool = True) -> tuple[str, ...]:
+            raise ValueError("invalid pending URL state")
+
+    search = FakeSearchPort(_search_result())
+    state = UnreadableState()
+    service = AutomationService(
+        search_port=search,
+        extraction_stage=FakeExtractionStage(),
+        screening_stage=FakeScreeningStage(),
+        completion_stage=FakeCompletionStage(),
+        resume_state=state,
+    )
+
+    assert service.run("auto", ["--json"]).returncode == 2
+
+    # Seen keys would hide these postings from the next search, so they must not
+    # be recorded while the new batch has nowhere to go.
+    assert search.persisted == []
+    assert state.saved == []
+
+
+def test_pending_dedupe_keeps_raw_text_that_reads_like_a_job_key() -> None:
+    job_url = f"https://{WANTED_HOST}/wd/123"
+    key = _job_key_from_url(job_url)
+    assert key is not None
+    raw_line = f"{key.platform}:{key.job_id}"
+
+    assert _job_key_from_url(raw_line) is None
+    assert _dedupe_urls((raw_line, job_url)) == (raw_line, job_url)
 
 
 def test_ordinary_run_crash_keeps_earlier_pending_and_batch() -> None:
