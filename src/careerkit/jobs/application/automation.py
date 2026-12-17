@@ -224,6 +224,9 @@ class AutomationService:
                         stderr="career-jobs run auto --resume requires a resume state port.",
                     )
                 urls = self.resume_state.load_pending_urls()
+                # Loaded URLs stay pending until extraction processes them; a retry URL
+                # for an existing record is skipped without --screening-only.
+                pending_before_run = urls
                 payload = {
                     "mode": "resume",
                     "url_count": len(urls),
@@ -353,12 +356,19 @@ class AutomationService:
                 # existing records in an ordinary run) are not processed, so earlier pending
                 # work for them stays.
                 batch_identities = {_url_identity(url) for url in extraction.urls}
+                # Drop snapshot entries that another run finished meanwhile, so this run
+                # never writes back work it did not do.
+                still_pending = {
+                    _url_identity(url)
+                    for url in self.resume_state.load_pending_urls(include_legacy=False)
+                }
                 pending_urls = _dedupe_urls(
                     (
                         *(
                             url
                             for url in pending_before_run
                             if _url_identity(url) not in batch_identities
+                            and _url_identity(url) in still_pending
                         ),
                         *extraction.failed_urls,
                         *failed_screening_urls,

@@ -5036,6 +5036,52 @@ def test_ordinary_run_keeps_earlier_pending_url_that_extraction_skipped() -> Non
     assert state.cleared == 0
 
 
+def test_resume_keeps_pending_url_that_extraction_skipped() -> None:
+    class SkipsFirstAsDuplicate(FakeExtractionStage):
+        def extract(self, urls, **kwargs):
+            return super().extract(urls[1:], **kwargs)
+
+    # A retry URL for an existing record: without --screening-only, extraction
+    # skips it, so --resume must not drop it.
+    state = FakeResumeState(pending_urls=_BATCH)
+    service = AutomationService(
+        search_port=FakeSearchPort(_search_result()),
+        extraction_stage=SkipsFirstAsDuplicate(),
+        screening_stage=FakeScreeningStage(),
+        completion_stage=FakeCompletionStage(),
+        resume_state=state,
+    )
+
+    assert service.run("auto", ["--resume", "--json"]).returncode == 0
+
+    assert state.saved[-1] == (_BATCH[0],)
+    assert state.cleared == 0
+
+
+def test_ordinary_run_does_not_restore_pending_another_run_finished() -> None:
+    class FinishedElsewhere(FakeResumeState):
+        loads: int = 0
+
+        def load_pending_urls(self, *, include_legacy: bool = True) -> tuple[str, ...]:
+            self.loads += 1
+            # A concurrent --resume finishes the earlier URL after this run starts.
+            return self.pending_urls if self.loads == 1 else ()
+
+    state = FinishedElsewhere(pending_urls=(_OLD_PENDING,))
+    service = AutomationService(
+        search_port=FakeSearchPort(_search_result()),
+        extraction_stage=FakeExtractionStage(),
+        screening_stage=FakeScreeningStage(),
+        completion_stage=FakeCompletionStage(),
+        resume_state=state,
+    )
+
+    assert service.run("auto", ["--json"]).returncode == 0
+
+    assert state.cleared == 1
+    assert all(_OLD_PENDING not in saved for saved in state.saved[1:])
+
+
 def test_unreadable_pending_state_fails_before_search_marks_postings_seen() -> None:
     class UnreadableState(FakeResumeState):
         def load_pending_urls(self, *, include_legacy: bool = True) -> tuple[str, ...]:
