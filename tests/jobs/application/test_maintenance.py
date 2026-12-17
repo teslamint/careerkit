@@ -253,6 +253,29 @@ def test_summary_survives_legacy_source_name_longer_than_filesystem_limit(tmp_pa
     )
 
 
+def test_summary_survives_legacy_source_name_with_embedded_nul(tmp_path: Path) -> None:
+    workspace = WorkspacePaths(root=tmp_path, source='explicit')
+    service = JobsMaintenanceService(workspace=workspace)
+    service.repository.create(
+        JobRecord(
+            'wanted',
+            '1',
+            'Acme',
+            'Backend',
+            screening_verdict=ScreeningVerdict.HOLD,
+            migration_source='job_postings/pass/broken\x00name.md',
+        ),
+        jd_markdown='# JD',
+    )
+
+    summary = service.rebuild_summary()
+
+    assert summary.record_count == 1
+    assert '| wanted:1 | Acme | Backend | 지원 보류 | pending | active | ' in summary.output_path.read_text(
+        encoding='utf-8'
+    )
+
+
 def test_seen_search_state_is_merged_and_replaced_without_temp_files(tmp_path: Path) -> None:
     workspace = WorkspacePaths(root=tmp_path, source='explicit')
     service = JobsMaintenanceService(workspace=workspace)

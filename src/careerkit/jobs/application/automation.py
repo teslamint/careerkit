@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import logging
 import os
@@ -11,7 +12,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Mapping, Protocol, Sequence
+from typing import Any, Callable, Mapping, Protocol, Sequence
 from urllib.parse import urlparse
 
 from careerkit.jobs.adapters.config_files import YamlConfigFileAdapter
@@ -151,9 +152,15 @@ class CompletionStagePort(Protocol):
 
 
 class ResumeStatePort(Protocol):
-    def load_pending_urls(self) -> tuple[str, ...]: ...
-    def save_pending_urls(self, urls: Sequence[str]) -> None: ...
-    def clear_pending_urls(self) -> None: ...
+    def load_pending_urls(self, *, include_legacy: bool = True) -> tuple[str, ...]: ...
+    def update_pending_urls(
+        self, update: Callable[[tuple[str, ...]], Sequence[str]]
+    ) -> None:
+        """Replace the pending file with ``update(current)`` under an exclusive lock.
+
+        An empty result removes the file. Legacy state is never read here.
+        """
+        ...
 
 
 class ResultArtifactPort(Protocol):
@@ -190,6 +197,9 @@ class AutomationService:
         urls: tuple[str, ...]
         payload: dict[str, Any] = {"stage": "start"}
         resume_remainder: tuple[str, ...] = ()
+        # Identities that were pending before this run added its own batch.
+        prior_identities: set[str] = set()
+        from_legacy = False
 
         def finish(returncode: int, *, stderr: str = "") -> AutomationRunResult:
             if self.result_store is not None and not parsed.dry_run:
@@ -204,6 +214,16 @@ class AutomationService:
                 stderr=stderr,
             )
 
+        # Seen keys from search, persisted only once the batch is registered as
+        # pending; otherwise a run that stops in between hides new postings.
+        seen_to_persist: tuple[set[str], int] | None = None
+
+        def persist_seen() -> None:
+            if seen_to_persist is not None:
+                self.search_port.persist_seen_job_keys(
+                    seen_to_persist[0], new_count=seen_to_persist[1]
+                )
+
         try:
             if parsed.resume:
                 if self.resume_state is None:
@@ -211,7 +231,12 @@ class AutomationService:
                         2,
                         stderr="career-jobs run auto --resume requires a resume state port.",
                     )
-                urls = self.resume_state.load_pending_urls()
+                # Decide the legacy fallback once, at the first read. A run that
+                # registers its batch reads legacy state under the lock instead.
+                urls = self.resume_state.load_pending_urls(include_legacy=False)
+                from_legacy = not urls
+                if from_legacy and (parsed.dry_run or parsed.search_only):
+                    urls = self.resume_state.load_pending_urls()
                 payload = {
                     "mode": "resume",
                     "url_count": len(urls),
@@ -231,9 +256,9 @@ class AutomationService:
                 urls = tuple(candidate.url for candidate in selected)
                 if not parsed.dry_run:
                     omitted_keys = {candidate.seen_key for candidate in postings[len(selected) :]}
-                    self.search_port.persist_seen_job_keys(
+                    seen_to_persist = (
                         result.updated_seen_job_keys - omitted_keys,
-                        new_count=len(selected),
+                        len(selected),
                     )
                 payload = {
                     "mode": "search",
@@ -260,14 +285,34 @@ class AutomationService:
             logger.info("search complete: %d URLs", len(urls))
 
             if parsed.search_only:
+                persist_seen()
                 if self.result_store is not None and not parsed.dry_run:
                     payload["request_path"] = self.result_store.save_search_request(urls)
                 payload["stage"] = "search"
                 return finish(0)
 
-            if self.resume_state is not None and not parsed.dry_run:
-                pending_urls = (*urls, *resume_remainder) if parsed.resume else urls
-                self.resume_state.save_pending_urls(pending_urls)
+            resume_state = self.resume_state
+            if resume_state is not None and not parsed.dry_run:
+                # Earlier pending work stays; this batch joins it until it finishes.
+                # Legacy .auto_state files stay a --resume-only fallback.
+                def add_batch(current: tuple[str, ...]) -> tuple[str, ...]:
+                    nonlocal urls, resume_remainder
+                    prior_identities.update(_url_identity(url) for url in current)
+                    if parsed.resume:
+                        # Pick the batch from the file as it is now, so URLs another
+                        # run finished after the first read are not written back.
+                        # Fall back to legacy state only when this run started from it;
+                        # an empty file means another run finished the work.
+                        selected = current
+                        if from_legacy and not current:
+                            selected = resume_state.load_pending_urls()
+                        cut = parsed.max_urls if parsed.max_urls is not None else len(selected)
+                        urls, resume_remainder = selected[:cut], selected[cut:]
+                        payload["url_count"] = len(urls)
+                    return _dedupe_urls((*current, *urls, *resume_remainder))
+
+                resume_state.update_pending_urls(add_batch)
+            persist_seen()
 
             if self.extraction_stage is None:
                 return finish(
@@ -335,15 +380,30 @@ class AutomationService:
                     for item_id, url in zip(extraction.item_ids, extraction.urls, strict=True)
                     if item_id in retry_screening_ids
                 )
-                pending_urls = (
-                    *extraction.failed_urls,
-                    *failed_screening_urls,
-                    *resume_remainder,
-                )
-                if pending_urls:
-                    self.resume_state.save_pending_urls(pending_urls)
-                else:
-                    self.resume_state.clear_pending_urls()
+                retry_urls = (*extraction.failed_urls, *failed_screening_urls)
+                processed_identities = {_url_identity(url) for url in extraction.urls}
+                requested_identities = {_url_identity(url) for url in urls}
+
+                # Start from the file as it is now, so work another run finished
+                # meanwhile is not written back. A processed URL leaves unless it is
+                # retried. A requested URL that extraction skipped (an existing record
+                # without --screening-only) stays only if it was pending before this
+                # run, and moves behind the rest so --max-urls reaches the next URL.
+                def finish_batch(current: tuple[str, ...]) -> tuple[str, ...]:
+                    kept: list[str] = []
+                    skipped: list[str] = []
+                    for url in current:
+                        identity = _url_identity(url)
+                        if identity in processed_identities:
+                            continue
+                        if identity in requested_identities:
+                            if identity in prior_identities:
+                                skipped.append(url)
+                            continue
+                        kept.append(url)
+                    return _dedupe_urls((*kept, *retry_urls, *skipped))
+
+                self.resume_state.update_pending_urls(finish_batch)
         except (FileNotFoundError, HttpError, RuntimeError, ValueError) as exc:
             return finish(2, stderr=str(exc))
 
@@ -354,8 +414,10 @@ class JobsResumeStateService:
     def __init__(self, *, workspace: WorkspacePaths) -> None:
         self.path = workspace.private_dir / "jd" / "runtime" / "auto" / "pending_urls.json"
 
-    def load_pending_urls(self) -> tuple[str, ...]:
+    def load_pending_urls(self, *, include_legacy: bool = True) -> tuple[str, ...]:
         if not self.path.exists():
+            if not include_legacy:
+                return ()
             state_dir = self.path.parent / "state"
             state_files = sorted(
                 state_dir.glob(".auto_state_*.json"),
@@ -391,6 +453,22 @@ class JobsResumeStateService:
 
     def clear_pending_urls(self) -> None:
         self.path.unlink(missing_ok=True)
+
+    def update_pending_urls(
+        self, update: Callable[[tuple[str, ...]], Sequence[str]]
+    ) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = self.path.with_name(f".{self.path.name}.lock")
+        with lock_path.open("a+b") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                urls = tuple(update(self.load_pending_urls(include_legacy=False)))
+                if urls:
+                    self.save_pending_urls(urls)
+                else:
+                    self.clear_pending_urls()
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 class JobsAutoResultService:
@@ -1741,6 +1819,25 @@ def _job_key_from_url(url: str) -> JobKey | None:
             match = pattern.fullmatch(parsed.path)
             return JobKey(platform, match.group(1)) if match else None
     return None
+
+
+def _url_identity(url: str) -> str:
+    # Separate namespaces, so raw text that reads like a job key never matches
+    # the identity of a parsed job URL.
+    key = _job_key_from_url(url)
+    return f"key:{key.platform}:{key.job_id}" if key is not None else f"url:{url}"
+
+
+def _dedupe_urls(urls: Sequence[str]) -> tuple[str, ...]:
+    seen: set[str] = set()
+    deduped: list[str] = []
+    for url in urls:
+        identity = _url_identity(url)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        deduped.append(url)
+    return tuple(deduped)
 
 
 def _save_or_preview_record(
