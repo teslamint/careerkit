@@ -5007,6 +5007,34 @@ def test_ordinary_run_keeps_retry_urls_next_to_earlier_pending() -> None:
     assert state.saved[-1] == (_OLD_PENDING, _BATCH[1])
 
 
+def test_ordinary_run_keeps_earlier_pending_url_that_extraction_skipped() -> None:
+    class SkipsFirstAsDuplicate(FakeExtractionStage):
+        def extract(self, urls, **kwargs):
+            batch = super().extract(urls[1:], **kwargs)
+            return ExtractionBatch(
+                urls=batch.urls,
+                item_ids=batch.item_ids,
+                records=batch.records,
+                metadata={"duplicates": ["wanted:1"]},
+            )
+
+    # The earlier run left this URL pending; the record already exists, so an
+    # ordinary run skips it as a duplicate without screening it.
+    state = FakeResumeState(pending_urls=(_BATCH[0],))
+    service = AutomationService(
+        search_port=FakeSearchPort(_search_result()),
+        extraction_stage=SkipsFirstAsDuplicate(),
+        screening_stage=FakeScreeningStage(),
+        completion_stage=FakeCompletionStage(),
+        resume_state=state,
+    )
+
+    assert service.run("auto", ["--json"]).returncode == 0
+
+    assert state.saved[-1] == (_BATCH[0],)
+    assert state.cleared == 0
+
+
 def test_ordinary_run_crash_keeps_earlier_pending_and_batch() -> None:
     class BrokenExtraction(FakeExtractionStage):
         def extract(self, urls, **kwargs):

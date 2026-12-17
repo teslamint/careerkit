@@ -341,9 +341,11 @@ class AutomationService:
                     for item_id, url in zip(extraction.item_ids, extraction.urls, strict=True)
                     if item_id in retry_screening_ids
                 )
-                # A batch URL is done unless extraction or screening reported it for
-                # retry. Pending work from earlier runs that this batch did not touch stays.
-                batch_identities = {_url_identity(url) for url in urls}
+                # A URL is done only when extraction processed it and screening did not
+                # report it for retry. Requested URLs that extraction skipped (for example
+                # existing records in an ordinary run) are not processed, so earlier pending
+                # work for them stays.
+                batch_identities = {_url_identity(url) for url in extraction.urls}
                 pending_urls = _dedupe_urls(
                     (
                         *(
