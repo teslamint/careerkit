@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import json
 import logging
 import os
 import stat
+import threading
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import pytest
 
@@ -208,11 +210,13 @@ class FakeResumeState:
     def load_pending_urls(self, *, include_legacy: bool = True) -> tuple[str, ...]:
         return self.pending_urls
 
-    def save_pending_urls(self, urls: Sequence[str]) -> None:
-        self.saved.append(tuple(urls))
-
-    def clear_pending_urls(self) -> None:
-        self.cleared += 1
+    def update_pending_urls(self, update: Callable[[tuple[str, ...]], Sequence[str]]) -> None:
+        urls = tuple(update(self.pending_urls))
+        self.pending_urls = urls
+        if urls:
+            self.saved.append(urls)
+        else:
+            self.cleared += 1
 
 
 class FakeHttpClient:
@@ -5058,19 +5062,49 @@ def test_resume_keeps_pending_url_that_extraction_skipped() -> None:
     assert state.cleared == 0
 
 
-def test_ordinary_run_does_not_restore_pending_another_run_finished() -> None:
-    class FinishedElsewhere(FakeResumeState):
-        loads: int = 0
+def test_resume_with_max_urls_moves_past_a_skipped_url() -> None:
+    class SkipsOld(FakeExtractionStage):
+        def extract(self, urls, **kwargs):
+            return super().extract(tuple(u for u in urls if u != _OLD_PENDING), **kwargs)
 
-        def load_pending_urls(self, *, include_legacy: bool = True) -> tuple[str, ...]:
-            self.loads += 1
-            # A concurrent --resume finishes the earlier URL after this run starts.
-            return self.pending_urls if self.loads == 1 else ()
-
-    state = FinishedElsewhere(pending_urls=(_OLD_PENDING,))
+    # The head is a retry URL for an existing record, which extraction skips.
+    state = FakeResumeState(pending_urls=(_OLD_PENDING, *_BATCH))
+    extraction = SkipsOld()
     service = AutomationService(
         search_port=FakeSearchPort(_search_result()),
-        extraction_stage=FakeExtractionStage(),
+        extraction_stage=extraction,
+        screening_stage=FakeScreeningStage(),
+        completion_stage=FakeCompletionStage(),
+        resume_state=state,
+    )
+
+    assert service.run("auto", ["--resume", "--max-urls", "1", "--json"]).returncode == 0
+    # The skipped URL stays but goes last, so the next run reaches new work.
+    assert state.pending_urls == (*_BATCH, _OLD_PENDING)
+
+    assert service.run("auto", ["--resume", "--max-urls", "1", "--json"]).returncode == 0
+    assert extraction.calls[-1][0] == (_BATCH[0],)
+    assert state.pending_urls == (_BATCH[1], _OLD_PENDING)
+
+
+def test_finishing_run_keeps_changes_another_run_made_meanwhile(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    state = JobsResumeStateService(workspace=workspace)
+    state.save_pending_urls((_OLD_PENDING,))
+    other_url = "https://wanted.example/other"
+
+    class ConcurrentRun(FakeExtractionStage):
+        def extract(self, urls, **kwargs):
+            # While this batch runs, another run finishes the earlier URL and
+            # leaves a new one pending.
+            state.update_pending_urls(
+                lambda current: (*(u for u in current if u != _OLD_PENDING), other_url)
+            )
+            return super().extract(urls, **kwargs)
+
+    service = AutomationService(
+        search_port=FakeSearchPort(_search_result()),
+        extraction_stage=ConcurrentRun(),
         screening_stage=FakeScreeningStage(),
         completion_stage=FakeCompletionStage(),
         resume_state=state,
@@ -5078,8 +5112,29 @@ def test_ordinary_run_does_not_restore_pending_another_run_finished() -> None:
 
     assert service.run("auto", ["--json"]).returncode == 0
 
-    assert state.cleared == 1
-    assert all(_OLD_PENDING not in saved for saved in state.saved[1:])
+    assert state.load_pending_urls() == (other_url,)
+
+
+def test_update_pending_urls_waits_for_the_lock(tmp_path: Path) -> None:
+    state = JobsResumeStateService(workspace=_make_workspace(tmp_path))
+    state.path.parent.mkdir(parents=True)
+    lock_path = state.path.with_name(f".{state.path.name}.lock")
+    done = threading.Event()
+
+    def update() -> None:
+        state.update_pending_urls(lambda current: (*current, _OLD_PENDING))
+        done.set()
+
+    with lock_path.open("a+b") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        worker = threading.Thread(target=update)
+        worker.start()
+        assert not done.wait(0.3)
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    worker.join(timeout=5)
+
+    assert done.is_set()
+    assert state.load_pending_urls() == (_OLD_PENDING,)
 
 
 def test_unreadable_pending_state_fails_before_search_marks_postings_seen() -> None:

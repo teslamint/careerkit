@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import logging
 import os
@@ -11,7 +12,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Mapping, Protocol, Sequence
+from typing import Any, Callable, Mapping, Protocol, Sequence
 from urllib.parse import urlparse
 
 from careerkit.jobs.adapters.config_files import YamlConfigFileAdapter
@@ -152,8 +153,14 @@ class CompletionStagePort(Protocol):
 
 class ResumeStatePort(Protocol):
     def load_pending_urls(self, *, include_legacy: bool = True) -> tuple[str, ...]: ...
-    def save_pending_urls(self, urls: Sequence[str]) -> None: ...
-    def clear_pending_urls(self) -> None: ...
+    def update_pending_urls(
+        self, update: Callable[[tuple[str, ...]], Sequence[str]]
+    ) -> None:
+        """Replace the pending file with ``update(current)`` under an exclusive lock.
+
+        An empty result removes the file. Legacy state is never read here.
+        """
+        ...
 
 
 class ResultArtifactPort(Protocol):
@@ -190,7 +197,8 @@ class AutomationService:
         urls: tuple[str, ...]
         payload: dict[str, Any] = {"stage": "start"}
         resume_remainder: tuple[str, ...] = ()
-        pending_before_run: tuple[str, ...] = ()
+        # Identities that were pending before this run added its own batch.
+        prior_identities: set[str] = set()
 
         def finish(returncode: int, *, stderr: str = "") -> AutomationRunResult:
             if self.result_store is not None and not parsed.dry_run:
@@ -212,11 +220,10 @@ class AutomationService:
                 and not parsed.resume
                 and not parsed.search_only
             ):
-                # An ordinary run keeps pending work an earlier run left behind.
-                # Read it before search persists seen keys: an unreadable file then
-                # fails the run before new postings are marked as seen.
-                # Legacy .auto_state files stay a --resume-only fallback.
-                pending_before_run = self.resume_state.load_pending_urls(include_legacy=False)
+                # Read the pending file before search persists seen keys: an
+                # unreadable file then fails the run before new postings are marked
+                # as seen. Legacy .auto_state files stay a --resume-only fallback.
+                self.resume_state.load_pending_urls(include_legacy=False)
             if parsed.resume:
                 if self.resume_state is None:
                     return finish(
@@ -224,9 +231,6 @@ class AutomationService:
                         stderr="career-jobs run auto --resume requires a resume state port.",
                     )
                 urls = self.resume_state.load_pending_urls()
-                # Loaded URLs stay pending until extraction processes them; a retry URL
-                # for an existing record is skipped without --screening-only.
-                pending_before_run = urls
                 payload = {
                     "mode": "resume",
                     "url_count": len(urls),
@@ -281,9 +285,12 @@ class AutomationService:
                 return finish(0)
 
             if self.resume_state is not None and not parsed.dry_run:
-                self.resume_state.save_pending_urls(
-                    _dedupe_urls((*pending_before_run, *urls, *resume_remainder))
-                )
+                # Earlier pending work stays; this batch joins it until it finishes.
+                def add_batch(current: tuple[str, ...]) -> tuple[str, ...]:
+                    prior_identities.update(_url_identity(url) for url in current)
+                    return _dedupe_urls((*current, *urls, *resume_remainder))
+
+                self.resume_state.update_pending_urls(add_batch)
 
             if self.extraction_stage is None:
                 return finish(
@@ -351,34 +358,30 @@ class AutomationService:
                     for item_id, url in zip(extraction.item_ids, extraction.urls, strict=True)
                     if item_id in retry_screening_ids
                 )
-                # A URL is done only when extraction processed it and screening did not
-                # report it for retry. Requested URLs that extraction skipped (for example
-                # existing records in an ordinary run) are not processed, so earlier pending
-                # work for them stays.
-                batch_identities = {_url_identity(url) for url in extraction.urls}
-                # Drop snapshot entries that another run finished meanwhile, so this run
-                # never writes back work it did not do.
-                still_pending = {
-                    _url_identity(url)
-                    for url in self.resume_state.load_pending_urls(include_legacy=False)
-                }
-                pending_urls = _dedupe_urls(
-                    (
-                        *(
-                            url
-                            for url in pending_before_run
-                            if _url_identity(url) not in batch_identities
-                            and _url_identity(url) in still_pending
-                        ),
-                        *extraction.failed_urls,
-                        *failed_screening_urls,
-                        *resume_remainder,
-                    )
-                )
-                if pending_urls:
-                    self.resume_state.save_pending_urls(pending_urls)
-                else:
-                    self.resume_state.clear_pending_urls()
+                retry_urls = (*extraction.failed_urls, *failed_screening_urls)
+                processed_identities = {_url_identity(url) for url in extraction.urls}
+                requested_identities = {_url_identity(url) for url in urls}
+
+                # Start from the file as it is now, so work another run finished
+                # meanwhile is not written back. A processed URL leaves unless it is
+                # retried. A requested URL that extraction skipped (an existing record
+                # without --screening-only) stays only if it was pending before this
+                # run, and moves behind the rest so --max-urls reaches the next URL.
+                def finish_batch(current: tuple[str, ...]) -> tuple[str, ...]:
+                    kept: list[str] = []
+                    skipped: list[str] = []
+                    for url in current:
+                        identity = _url_identity(url)
+                        if identity in processed_identities:
+                            continue
+                        if identity in requested_identities:
+                            if identity in prior_identities:
+                                skipped.append(url)
+                            continue
+                        kept.append(url)
+                    return _dedupe_urls((*kept, *retry_urls, *skipped))
+
+                self.resume_state.update_pending_urls(finish_batch)
         except (FileNotFoundError, HttpError, RuntimeError, ValueError) as exc:
             return finish(2, stderr=str(exc))
 
@@ -428,6 +431,22 @@ class JobsResumeStateService:
 
     def clear_pending_urls(self) -> None:
         self.path.unlink(missing_ok=True)
+
+    def update_pending_urls(
+        self, update: Callable[[tuple[str, ...]], Sequence[str]]
+    ) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = self.path.with_name(f".{self.path.name}.lock")
+        with lock_path.open("a+b") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                urls = tuple(update(self.load_pending_urls(include_legacy=False)))
+                if urls:
+                    self.save_pending_urls(urls)
+                else:
+                    self.clear_pending_urls()
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 class JobsAutoResultService:
