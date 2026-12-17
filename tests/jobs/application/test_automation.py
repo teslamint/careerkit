@@ -204,7 +204,7 @@ class FakeResumeState:
     saved: list[tuple[str, ...]] = field(default_factory=list)
     cleared: int = 0
 
-    def load_pending_urls(self) -> tuple[str, ...]:
+    def load_pending_urls(self, *, include_legacy: bool = True) -> tuple[str, ...]:
         return self.pending_urls
 
     def save_pending_urls(self, urls: Sequence[str]) -> None:
@@ -4952,3 +4952,123 @@ def _make_wanted_next_data_html(
         },
     }
     return f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(payload)}</script>'
+
+
+_OLD_PENDING = "https://wanted.example/old"
+_BATCH = ("https://wanted.example/1", "https://remember.example/2")
+
+
+@pytest.mark.parametrize("mode", ["search", "from_urls"])
+def test_ordinary_run_keeps_unrelated_pending_and_retires_finished_batch(
+    tmp_path: Path, mode: str
+) -> None:
+    state = FakeResumeState(pending_urls=(_OLD_PENDING, _BATCH[0]))
+    args = ["--json"]
+    if mode == "from_urls":
+        source = tmp_path / "urls.txt"
+        source.write_text("\n".join(_BATCH) + "\n", encoding="utf-8")
+        args += ["--from-urls", str(source)]
+    service = AutomationService(
+        search_port=FakeSearchPort(_search_result()),
+        extraction_stage=FakeExtractionStage(),
+        screening_stage=FakeScreeningStage(),
+        completion_stage=FakeCompletionStage(),
+        resume_state=state,
+    )
+
+    assert service.run("auto", args).returncode == 0
+
+    # Saved before the batch runs, without a duplicate for the already-pending URL.
+    assert state.saved[0] == (_OLD_PENDING, *_BATCH)
+    # The screened batch leaves; the unrelated earlier URL stays.
+    assert state.saved[-1] == (_OLD_PENDING,)
+    assert state.cleared == 0
+
+
+def test_ordinary_run_keeps_retry_urls_next_to_earlier_pending() -> None:
+    class FailingSecond(FakeScreeningStage):
+        def screen(self, extraction, **kwargs):
+            return ScreeningBatch(
+                item_ids=("wanted:1",),
+                metadata={"failures": [{"job_key": "wanted:2", "error": "provider"}]},
+            )
+
+    state = FakeResumeState(pending_urls=(_OLD_PENDING,))
+    service = AutomationService(
+        search_port=FakeSearchPort(_search_result()),
+        extraction_stage=FakeExtractionStage(),
+        screening_stage=FailingSecond(),
+        completion_stage=FakeCompletionStage(),
+        resume_state=state,
+    )
+
+    assert service.run("auto", ["--json"]).returncode == 0
+
+    assert state.saved[-1] == (_OLD_PENDING, _BATCH[1])
+
+
+def test_ordinary_run_crash_keeps_earlier_pending_and_batch() -> None:
+    class BrokenExtraction(FakeExtractionStage):
+        def extract(self, urls, **kwargs):
+            raise RuntimeError("synthetic crash")
+
+    state = FakeResumeState(pending_urls=(_OLD_PENDING,))
+    service = AutomationService(
+        search_port=FakeSearchPort(_search_result()),
+        extraction_stage=BrokenExtraction(),
+        resume_state=state,
+    )
+
+    assert service.run("auto", ["--json"]).returncode == 2
+
+    assert state.saved == [(_OLD_PENDING, *_BATCH)]
+    assert state.cleared == 0
+
+
+def test_pending_survives_search_then_resume_consumes_it(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    state = JobsResumeStateService(workspace=workspace)
+    state.save_pending_urls((_OLD_PENDING,))
+    extraction = FakeExtractionStage()
+    service = AutomationService(
+        search_port=FakeSearchPort(_search_result()),
+        extraction_stage=extraction,
+        screening_stage=FakeScreeningStage(),
+        completion_stage=FakeCompletionStage(),
+        resume_state=state,
+    )
+
+    assert service.run("auto", ["--json"]).returncode == 0
+    assert extraction.calls[-1] == (_BATCH, False, False)
+    assert state.load_pending_urls() == (_OLD_PENDING,)
+
+    assert service.run("auto", ["--resume", "--screening-only", "--json"]).returncode == 0
+    assert extraction.calls[-1] == ((_OLD_PENDING,), False, True)
+    assert not state.path.exists()
+
+
+def test_ordinary_run_does_not_pull_legacy_auto_state_into_pending(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    state = JobsResumeStateService(workspace=workspace)
+    legacy_url = "https://wanted.example/legacy"
+    state_dir = state.path.parent / "state"
+    state_dir.mkdir(parents=True)
+    (state_dir / ".auto_state_1.json").write_text(
+        json.dumps({"items": {"a": {"url": legacy_url, "status": "pending"}}}),
+        encoding="utf-8",
+    )
+    extraction = FakeExtractionStage()
+    service = AutomationService(
+        search_port=FakeSearchPort(_search_result()),
+        extraction_stage=extraction,
+        screening_stage=FakeScreeningStage(),
+        completion_stage=FakeCompletionStage(),
+        resume_state=state,
+    )
+
+    assert service.run("auto", ["--json"]).returncode == 0
+
+    assert extraction.calls == [(_BATCH, False, False)]
+    assert not state.path.exists()
+    # --resume still falls back to the legacy file when no pending file exists.
+    assert state.load_pending_urls() == (legacy_url,)

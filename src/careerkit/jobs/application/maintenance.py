@@ -479,6 +479,8 @@ class JobsMaintenanceService:
             source_path = self.workspace.root / "private" / source
             try:
                 source_stat = source_path.stat()
+            except ValueError:
+                pass  # Path.is_file() treated an embedded NUL as unreadable
             except OSError as exc:
                 if exc.errno not in _UNREADABLE_LEGACY_PATH_ERRNOS:
                     raise

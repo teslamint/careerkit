@@ -151,7 +151,7 @@ class CompletionStagePort(Protocol):
 
 
 class ResumeStatePort(Protocol):
-    def load_pending_urls(self) -> tuple[str, ...]: ...
+    def load_pending_urls(self, *, include_legacy: bool = True) -> tuple[str, ...]: ...
     def save_pending_urls(self, urls: Sequence[str]) -> None: ...
     def clear_pending_urls(self) -> None: ...
 
@@ -190,6 +190,7 @@ class AutomationService:
         urls: tuple[str, ...]
         payload: dict[str, Any] = {"stage": "start"}
         resume_remainder: tuple[str, ...] = ()
+        pending_before_run: tuple[str, ...] = ()
 
         def finish(returncode: int, *, stderr: str = "") -> AutomationRunResult:
             if self.result_store is not None and not parsed.dry_run:
@@ -266,8 +267,13 @@ class AutomationService:
                 return finish(0)
 
             if self.resume_state is not None and not parsed.dry_run:
-                pending_urls = (*urls, *resume_remainder) if parsed.resume else urls
-                self.resume_state.save_pending_urls(pending_urls)
+                if not parsed.resume:
+                    # An ordinary run keeps pending work an earlier run left behind.
+                    # Legacy .auto_state files stay a --resume-only fallback.
+                    pending_before_run = self.resume_state.load_pending_urls(include_legacy=False)
+                self.resume_state.save_pending_urls(
+                    _dedupe_urls((*pending_before_run, *urls, *resume_remainder))
+                )
 
             if self.extraction_stage is None:
                 return finish(
@@ -335,10 +341,20 @@ class AutomationService:
                     for item_id, url in zip(extraction.item_ids, extraction.urls, strict=True)
                     if item_id in retry_screening_ids
                 )
-                pending_urls = (
-                    *extraction.failed_urls,
-                    *failed_screening_urls,
-                    *resume_remainder,
+                # A batch URL is done unless extraction or screening reported it for
+                # retry. Pending work from earlier runs that this batch did not touch stays.
+                batch_identities = {_url_identity(url) for url in urls}
+                pending_urls = _dedupe_urls(
+                    (
+                        *(
+                            url
+                            for url in pending_before_run
+                            if _url_identity(url) not in batch_identities
+                        ),
+                        *extraction.failed_urls,
+                        *failed_screening_urls,
+                        *resume_remainder,
+                    )
                 )
                 if pending_urls:
                     self.resume_state.save_pending_urls(pending_urls)
@@ -354,8 +370,10 @@ class JobsResumeStateService:
     def __init__(self, *, workspace: WorkspacePaths) -> None:
         self.path = workspace.private_dir / "jd" / "runtime" / "auto" / "pending_urls.json"
 
-    def load_pending_urls(self) -> tuple[str, ...]:
+    def load_pending_urls(self, *, include_legacy: bool = True) -> tuple[str, ...]:
         if not self.path.exists():
+            if not include_legacy:
+                return ()
             state_dir = self.path.parent / "state"
             state_files = sorted(
                 state_dir.glob(".auto_state_*.json"),
@@ -1741,6 +1759,23 @@ def _job_key_from_url(url: str) -> JobKey | None:
             match = pattern.fullmatch(parsed.path)
             return JobKey(platform, match.group(1)) if match else None
     return None
+
+
+def _url_identity(url: str) -> str:
+    key = _job_key_from_url(url)
+    return f"{key.platform}:{key.job_id}" if key is not None else url
+
+
+def _dedupe_urls(urls: Sequence[str]) -> tuple[str, ...]:
+    seen: set[str] = set()
+    deduped: list[str] = []
+    for url in urls:
+        identity = _url_identity(url)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        deduped.append(url)
+    return tuple(deduped)
 
 
 def _save_or_preview_record(
