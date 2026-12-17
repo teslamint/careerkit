@@ -199,7 +199,7 @@ class AutomationService:
         resume_remainder: tuple[str, ...] = ()
         # Identities that were pending before this run added its own batch.
         prior_identities: set[str] = set()
-        legacy_urls: tuple[str, ...] = ()
+        from_legacy = False
 
         def finish(returncode: int, *, stderr: str = "") -> AutomationRunResult:
             if self.result_store is not None and not parsed.dry_run:
@@ -231,10 +231,12 @@ class AutomationService:
                         2,
                         stderr="career-jobs run auto --resume requires a resume state port.",
                     )
-                # Decide the legacy fallback once, at the first read.
+                # Decide the legacy fallback once, at the first read. Legacy state is
+                # read again under the lock, where an empty file means no file.
                 urls = self.resume_state.load_pending_urls(include_legacy=False)
-                legacy_urls = () if urls else self.resume_state.load_pending_urls()
-                urls = urls or legacy_urls
+                from_legacy = not urls
+                if from_legacy:
+                    urls = self.resume_state.load_pending_urls()
                 payload = {
                     "mode": "resume",
                     "url_count": len(urls),
@@ -301,7 +303,9 @@ class AutomationService:
                         # run finished after the first read are not written back.
                         # Fall back to legacy state only when this run started from it;
                         # an empty file means another run finished the work.
-                        selected = current or legacy_urls
+                        selected = current
+                        if from_legacy and not current:
+                            selected = resume_state.load_pending_urls()
                         cut = parsed.max_urls if parsed.max_urls is not None else len(selected)
                         urls, resume_remainder = selected[:cut], selected[cut:]
                         payload["url_count"] = len(urls)

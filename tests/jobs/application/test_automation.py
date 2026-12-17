@@ -5178,6 +5178,32 @@ def test_resume_does_not_switch_to_legacy_state_when_another_run_emptied_the_fil
     assert not state.path.exists()
 
 
+def test_resume_does_not_restore_a_batch_registered_and_finished_between_reads() -> None:
+    class RegisteredThenFinished(FakeResumeState):
+        reads: int = 0
+
+        def load_pending_urls(self, *, include_legacy: bool = True) -> tuple[str, ...]:
+            self.reads += 1
+            # Read 1: no pending file. Read 2: another run has registered a batch.
+            # Under the lock: that run has finished it and removed the file.
+            return (_OLD_PENDING,) if self.reads == 2 else ()
+
+    state = RegisteredThenFinished()
+    extraction = FakeExtractionStage()
+    service = AutomationService(
+        search_port=FakeSearchPort(_search_result()),
+        extraction_stage=extraction,
+        screening_stage=FakeScreeningStage(),
+        completion_stage=FakeCompletionStage(),
+        resume_state=state,
+    )
+
+    assert service.run("auto", ["--resume", "--json"]).returncode == 0
+
+    assert all(_OLD_PENDING not in saved for saved in state.saved)
+    assert all(_OLD_PENDING not in call[0] for call in extraction.calls)
+
+
 def test_update_pending_urls_waits_for_the_lock(tmp_path: Path) -> None:
     state = JobsResumeStateService(workspace=_make_workspace(tmp_path))
     state.path.parent.mkdir(parents=True)
