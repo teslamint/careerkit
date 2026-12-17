@@ -27,31 +27,31 @@ from careerkit.jobs.application.company_info import parse_company_file, validate
 
 SEARCH_CARD_HTML = textwrap.dedent("""\
     <svg xmlns="http://www.w3.org/2000/svg" style="display:none"></svg>
-    <div id="list_54607844" class="recruit_container list_link recruit"
-         data-data_layer="keyword_free|paid_n" data-rec_idx=54607844>
-        <a href="/job-search/view?rec_idx=54607844" class="link">
+    <div id="list_54600001" class="recruit_container list_link recruit"
+         data-data_layer="keyword_free|paid_n" data-rec_idx=54600001>
+        <a href="/job-search/view?rec_idx=54600001" class="link">
             <div class="list">
-                <p class="tit">킨코스코리아㈜ <strong>백엔드</strong> 개발자 모집</p>
+                <p class="tit">회사명 <strong>백엔드</strong> 개발자 모집</p>
                 <div class="meta">
-                    <span>서울 중구 외</span><span>직원대출제도</span>
+                    <span>서울 중구 외</span><span>사내대출</span>
                 </div>
                 <div class="corp">
-                    <span class="corp_name">킨코스코리아(주)</span>
+                    <span class="corp_name">샘플회사</span>
                 </div>
                 <div class="applicant"><span class="date">D-6</span></div>
             </div>
         </a>
     </div>
-    <div id="list_53930400" class="recruit_container list_link recruit"
-         data-data_layer="keyword_free|paid_n" data-rec_idx=53930400>
-        <a href="/job-search/view?rec_idx=53930400" class="link">
+    <div id="list_54600002" class="recruit_container list_link recruit"
+         data-data_layer="keyword_free|paid_n" data-rec_idx=54600002>
+        <a href="/job-search/view?rec_idx=54600002" class="link">
             <div class="list">
-                <p class="tit">[수산그룹] 백엔드 개발자 채용</p>
+                <p class="tit">[그룹명] 백엔드 개발자 채용</p>
                 <div class="meta">
                     <span>서울 강남구</span><span>신입·경력</span><span>대졸↑</span>
                 </div>
                 <div class="corp">
-                    <span class="corp_name">(주)수산아이앤티</span>
+                    <span class="corp_name">다른샘플회사</span>
                 </div>
                 <div class="applicant"><span class="date">~09.20(일)</span></div>
             </div>
@@ -66,7 +66,7 @@ SEARCH_CARD_HTML = textwrap.dedent("""\
                     <span>서울 성동구</span><span>경력3년↑</span><span>대졸↑</span>
                 </div>
                 <div class="corp">
-                    <span class="corp_name">테스트컴퍼니</span>
+                    <span class="corp_name">테스트회사</span>
                 </div>
                 <div class="applicant"><span class="date">D-14</span></div>
             </div>
@@ -105,7 +105,7 @@ def _search_card_html(job_id: int) -> str:
                         <span>서울 강남구</span><span>경력5년↑</span><span>대졸↑</span>
                     </div>
                     <div class="corp">
-                        <span class="corp_name">테스트컴퍼니</span>
+                        <span class="corp_name">테스트회사</span>
                     </div>
                 </div>
             </a>
@@ -115,10 +115,10 @@ def _search_card_html(job_id: int) -> str:
 
 DETAIL_PAGE_HTML = textwrap.dedent("""\
     <html>
-    <head><title>[매드업] 백엔드 개발자 채용 (D-30) - 사람인</title></head>
+    <head><title>[회사명] 백엔드 개발자 채용 (D-30) - 사람인</title></head>
     <body>
-    <span class="corp_name">매드업</span>
-    <a href="/job-search/company-info-view?csn=KzFkR3NMeit6Q05mekViUktDTUhRUT09">기업정보</a>
+    <span class="corp_name">테스트회사</span>
+    <a href="/job-search/company-info-view?csn=VGVzdENvbXBhbnlDc24xMjM0NQ==">기업정보</a>
     <dl>
         <dt class="tit">근무형태</dt>
         <dd class="desc">정규직</dd>
@@ -138,8 +138,8 @@ DETAIL_PAGE_HTML = textwrap.dedent("""\
         <dd class="desc">수평적 조직문화,야근강요 안함</dd>
     </dl>
     <script>
-        var detailContents_54616301 = {
-            contents: 'PGI+66ek65Oc7JeFPC9iPjxicj7rsLHsl5Trk5wg6rCc67Cc7J6QIOyxhOyaqQ==',
+        var detailContents_50000001 = {
+            contents: 'PGI+7YWM7Iqk7Yq47ZqM7IKsPC9iPjxicj7rsLHsl5Trk5wg6rCc67Cc7J6QIOyxhOyaqQ==',
             mobile_contents_yn: ''
         };
     </script>
@@ -175,21 +175,21 @@ def _encode_body(html: str) -> str:
 
 COMPANY_JSONLD_HTML = textwrap.dedent("""\
     <html>
-    <head><title>(주)매드업 기업정보</title></head>
+    <head><title>(주)테스트회사 기업정보</title></head>
     <body>
     <script type="application/ld+json">
     {
         "@context": "http://schema.org",
         "@type": "Organization",
-        "name": "(주)매드업 기업정보",
-        "legalName": "(주)매드업",
-        "foundingDate": "2015-01-29",
-        "numberOfEmployees": {"@type": "QuantitativeValue", "value": "467"},
-        "founder": {"@type": "Person", "name": "이동호/이주민"},
-        "address": {"@type": "PostalAddress", "name": "서울 서초구 서초대로74길 4"},
-        "makesOffer": {"@type": "Offer", "name": "광고 대행업"},
-        "sameAs": ["http://madup.com/"],
-        "description": "기업형태 : 중소기업, 스타트업, 업종 : 광고 대행업"
+        "name": "(주)테스트회사 기업정보",
+        "legalName": "(주)테스트회사",
+        "foundingDate": "2016-04-01",
+        "numberOfEmployees": {"@type": "QuantitativeValue", "value": "120"},
+        "founder": {"@type": "Person", "name": "홍길동"},
+        "address": {"@type": "PostalAddress", "name": "서울 강남구 테헤란로 1"},
+        "makesOffer": {"@type": "Offer", "name": "IT서비스"},
+        "sameAs": ["https://example.com/"],
+        "description": "기업형태 : 중소기업, 스타트업, 업종 : IT서비스"
     }
     </script>
     </body>
@@ -205,14 +205,14 @@ class TestParseSearchHtml:
     def test_first_card_fields(self) -> None:
         results = parse_search_html(SEARCH_CARD_HTML)
         card = results[0]
-        assert card["id"] == "54607844"
+        assert card["id"] == "54600001"
         assert "백엔드" in card["title"]
-        assert card["company"] == "킨코스코리아(주)"
+        assert card["company"] == "샘플회사"
 
     def test_second_card_has_experience(self) -> None:
         results = parse_search_html(SEARCH_CARD_HTML)
         card = results[1]
-        assert card["id"] == "53930400"
+        assert card["id"] == "54600002"
         assert card["experience"] == "신입·경력"
 
     def test_first_card_no_experience(self) -> None:
@@ -222,7 +222,7 @@ class TestParseSearchHtml:
     def test_third_card_arrow_experience(self) -> None:
         results = parse_search_html(SEARCH_CARD_HTML)
         assert results[2]["experience"] == "경력3년↑"
-        assert results[2]["company"] == "테스트컴퍼니"
+        assert results[2]["company"] == "테스트회사"
 
     def test_empty_html_returns_empty(self) -> None:
         assert parse_search_html("") == []
@@ -231,7 +231,7 @@ class TestParseSearchHtml:
 
 class TestDetailPageParsing:
     def test_extract_company(self) -> None:
-        assert extract_company_from_detail(DETAIL_PAGE_HTML) == "매드업"
+        assert extract_company_from_detail(DETAIL_PAGE_HTML) == "테스트회사"
 
     def test_extract_position(self) -> None:
         position = extract_position_from_detail(DETAIL_PAGE_HTML)
@@ -240,7 +240,7 @@ class TestDetailPageParsing:
 
     def test_extract_csn(self) -> None:
         csn = extract_csn_from_html(DETAIL_PAGE_HTML)
-        assert csn == "KzFkR3NMeit6Q05mekViUktDTUhRUT09"
+        assert csn == "VGVzdENvbXBhbnlDc24xMjM0NQ=="
 
     def test_extract_fields(self) -> None:
         fields = extract_detail_fields(DETAIL_PAGE_HTML)
@@ -252,7 +252,7 @@ class TestDetailPageParsing:
         html_no_dt = textwrap.dedent("""\
             <html>
             <head>
-            <meta name="description" content="매드업, 백엔드 개발자, 경력:경력 1~4년, 학력:대졸이상, 면접 후 결정" >
+            <meta name="description" content="테스트회사, 백엔드 개발자, 경력:경력 1~4년, 학력:대졸이상, 면접 후 결정" >
             </head>
             <body>
             <dl>
@@ -270,7 +270,7 @@ class TestDetailPageParsing:
         assert fields["경력"] == "경력 1~4년"
 
     def test_extract_jd_body(self) -> None:
-        body = extract_jd_body(DETAIL_PAGE_HTML, "54616301")
+        body = extract_jd_body(DETAIL_PAGE_HTML, "50000001")
         assert len(body) > 0
 
     def test_extract_jd_body_missing_returns_empty(self) -> None:
@@ -313,9 +313,9 @@ class TestSaraminAdapter:
         result = SaraminAdapter().search("백엔드", config=config, state=None, http=http)
         assert len(result.items) == 3
         assert result.items[0].platform == "saramin"
-        assert result.items[0].job_id == "54607844"
+        assert result.items[0].job_id == "54600001"
         assert "백엔드" in result.items[0].title
-        assert result.items[0].company == "킨코스코리아(주)"
+        assert result.items[0].company == "샘플회사"
 
     def test_search_url_format(self) -> None:
         http = StubSearchHttp([
@@ -329,7 +329,7 @@ class TestSaraminAdapter:
             filters={},
         )
         result = SaraminAdapter().search("백엔드", config=config, state=None, http=http)
-        assert result.items[0].url == "https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=54607844"
+        assert result.items[0].url == f"{config.platforms['saramin'].base_url}/zf_user/jobs/relay/view?rec_idx=54600001"
 
     def test_search_empty_response(self) -> None:
         http = StubSearchHttp("", count="0")
@@ -389,7 +389,7 @@ class TestSaraminAdapter:
             state=None,
             http=http,
         )
-        assert [item.job_id for item in result.items] == ["54607844", "53930400", "54700001", "54700002"]
+        assert [item.job_id for item in result.items] == ["54600001", "54600002", "54700001", "54700002"]
         first_query = parse_qs(urlparse(http.urls[0]).query)
         second_query = parse_qs(urlparse(http.urls[1]).query)
         assert first_query["page"] == ["1"]
@@ -433,7 +433,7 @@ class TestSaraminAdapter:
             state=None,
             http=http,
         )
-        assert [item.job_id for item in result.items] == ["54607844", "53930400", "54700001"]
+        assert [item.job_id for item in result.items] == ["54600001", "54600002", "54700001"]
         assert result.complete is False
         assert result.pages_fetched == 1
         assert result.stop_reason == "request_error"
@@ -779,12 +779,12 @@ class TestCompanyInfo:
         from careerkit.jobs.adapters.platforms.saramin import _parse_company_jsonld
 
         info = _parse_company_jsonld(COMPANY_JSONLD_HTML)
-        assert info.name == "(주)매드업"
-        assert info.founded_date == "2015-01-29"
-        assert info.employee_count == 467
-        assert info.ceo == "이동호/이주민"
-        assert info.industry == "광고 대행업"
-        assert info.homepage == "http://madup.com/"
+        assert info.name == "(주)테스트회사"
+        assert info.founded_date == "2016-04-01"
+        assert info.employee_count == 120
+        assert info.ceo == "홍길동"
+        assert info.industry == "IT서비스"
+        assert info.homepage == "https://example.com/"
 
     def test_company_type_from_description(self) -> None:
         from careerkit.jobs.adapters.platforms.saramin import _parse_company_jsonld

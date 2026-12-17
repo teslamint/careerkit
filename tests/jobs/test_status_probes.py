@@ -120,7 +120,7 @@ def test_jumpit_closed():
     http = FakeHttpClient(
         json_queue=[{"code": "C001", "result": {"alwaysOpen": False, "closedAt": past}}]
     )
-    assert probe_posting_status("jumpit", "52739569", http, sleep=_no_sleep) is ProbeOutcome.CLOSED
+    assert probe_posting_status("jumpit", "50000002", http, sleep=_no_sleep) is ProbeOutcome.CLOSED
 
 
 def test_jumpit_non_string_deadline_is_unknown():
@@ -296,7 +296,7 @@ def test_greeting_rejects_malformed_ports():
 def test_saramin_active_future_deadline():
     future = (datetime.now(timezone(timedelta(hours=9))).date() + timedelta(days=30)).isoformat()
     http = FakeHttpClient(text_queue=[f"모집 - 사람인 마감일:{future}"])
-    assert probe_posting_status("saramin", "54352654", http, sleep=_no_sleep) is ProbeOutcome.ACTIVE
+    assert probe_posting_status("saramin", "50000003", http, sleep=_no_sleep) is ProbeOutcome.ACTIVE
 
 
 def test_saramin_closed_past_deadline():
@@ -308,7 +308,7 @@ def test_saramin_closed_past_deadline():
 def test_saramin_deadline_today_is_active():
     today = datetime.now(timezone(timedelta(hours=9))).date().isoformat()
     http = FakeHttpClient(text_queue=[f"모집 - 사람인 마감일:{today}"])
-    assert probe_posting_status("saramin", "54352654", http, sleep=_no_sleep) is ProbeOutcome.ACTIVE
+    assert probe_posting_status("saramin", "50000003", http, sleep=_no_sleep) is ProbeOutcome.ACTIVE
 
 
 def test_saramin_invalid_deadline_is_unknown():
