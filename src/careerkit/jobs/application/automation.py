@@ -213,17 +213,17 @@ class AutomationService:
                 stderr=stderr,
             )
 
+        # Seen keys from search, persisted only once the batch is registered as
+        # pending; otherwise a run that stops in between hides new postings.
+        seen_to_persist: tuple[set[str], int] | None = None
+
+        def persist_seen() -> None:
+            if seen_to_persist is not None:
+                self.search_port.persist_seen_job_keys(
+                    seen_to_persist[0], new_count=seen_to_persist[1]
+                )
+
         try:
-            if (
-                self.resume_state is not None
-                and not parsed.dry_run
-                and not parsed.resume
-                and not parsed.search_only
-            ):
-                # Read the pending file before search persists seen keys: an
-                # unreadable file then fails the run before new postings are marked
-                # as seen. Legacy .auto_state files stay a --resume-only fallback.
-                self.resume_state.load_pending_urls(include_legacy=False)
             if parsed.resume:
                 if self.resume_state is None:
                     return finish(
@@ -250,9 +250,9 @@ class AutomationService:
                 urls = tuple(candidate.url for candidate in selected)
                 if not parsed.dry_run:
                     omitted_keys = {candidate.seen_key for candidate in postings[len(selected) :]}
-                    self.search_port.persist_seen_job_keys(
+                    seen_to_persist = (
                         result.updated_seen_job_keys - omitted_keys,
-                        new_count=len(selected),
+                        len(selected),
                     )
                 payload = {
                     "mode": "search",
@@ -279,6 +279,7 @@ class AutomationService:
             logger.info("search complete: %d URLs", len(urls))
 
             if parsed.search_only:
+                persist_seen()
                 if self.result_store is not None and not parsed.dry_run:
                     payload["request_path"] = self.result_store.save_search_request(urls)
                 payload["stage"] = "search"
@@ -286,11 +287,13 @@ class AutomationService:
 
             if self.resume_state is not None and not parsed.dry_run:
                 # Earlier pending work stays; this batch joins it until it finishes.
+                # Legacy .auto_state files stay a --resume-only fallback.
                 def add_batch(current: tuple[str, ...]) -> tuple[str, ...]:
                     prior_identities.update(_url_identity(url) for url in current)
                     return _dedupe_urls((*current, *urls, *resume_remainder))
 
                 self.resume_state.update_pending_urls(add_batch)
+            persist_seen()
 
             if self.extraction_stage is None:
                 return finish(

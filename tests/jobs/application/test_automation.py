@@ -211,7 +211,7 @@ class FakeResumeState:
         return self.pending_urls
 
     def update_pending_urls(self, update: Callable[[tuple[str, ...]], Sequence[str]]) -> None:
-        urls = tuple(update(self.pending_urls))
+        urls = tuple(update(self.load_pending_urls(include_legacy=False)))
         self.pending_urls = urls
         if urls:
             self.saved.append(urls)
@@ -5158,6 +5158,37 @@ def test_unreadable_pending_state_fails_before_search_marks_postings_seen() -> N
     # be recorded while the new batch has nowhere to go.
     assert search.persisted == []
     assert state.saved == []
+
+
+def test_ordinary_run_proceeds_when_another_run_removed_the_pending_file() -> None:
+    class RemovedWhileUnlocked(FakeResumeState):
+        locked: bool = False
+
+        def load_pending_urls(self, *, include_legacy: bool = True) -> tuple[str, ...]:
+            # Another run deletes the file between an unlocked exists() check and
+            # the read; only a read under the update lock is safe from that.
+            if not self.locked:
+                raise FileNotFoundError("pending_urls.json")
+            return ()
+
+        def update_pending_urls(self, update):
+            self.locked = True
+            try:
+                super().update_pending_urls(update)
+            finally:
+                self.locked = False
+
+    search = FakeSearchPort(_search_result())
+    service = AutomationService(
+        search_port=search,
+        extraction_stage=FakeExtractionStage(),
+        screening_stage=FakeScreeningStage(),
+        completion_stage=FakeCompletionStage(),
+        resume_state=RemovedWhileUnlocked(),
+    )
+
+    assert service.run("auto", ["--json"]).returncode == 0
+    assert search.persisted == [{"wanted:1"}]
 
 
 def test_pending_dedupe_keeps_raw_text_that_reads_like_a_job_key() -> None:
