@@ -718,6 +718,29 @@ def test_run_auto_resume_uses_saved_urls_without_search() -> None:
     assert resume_state.cleared == 0
 
 
+def test_run_auto_resume_dry_run_reads_legacy_state_when_no_pending_file() -> None:
+    class LegacyOnly(FakeResumeState):
+        def load_pending_urls(self, *, include_legacy: bool = True) -> tuple[str, ...]:
+            return (_OLD_PENDING,) if include_legacy else ()
+
+    extraction = FakeExtractionStage()
+    state = LegacyOnly()
+    service = AutomationService(
+        search_port=FakeSearchPort(_search_result()),
+        extraction_stage=extraction,
+        screening_stage=FakeScreeningStage(),
+        completion_stage=FakeCompletionStage(),
+        resume_state=state,
+    )
+
+    result = service.run("auto", ["--resume", "--dry-run", "--json"])
+
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["url_count"] == 1
+    assert extraction.calls == [((_OLD_PENDING,), True, False)]
+    assert state.saved == []
+
+
 def test_run_auto_resume_with_cap_preserves_unprocessed_tail() -> None:
     resume_state = FakeResumeState(
         pending_urls=(
@@ -5180,13 +5203,23 @@ def test_resume_does_not_switch_to_legacy_state_when_another_run_emptied_the_fil
 
 def test_resume_does_not_restore_a_batch_registered_and_finished_between_reads() -> None:
     class RegisteredThenFinished(FakeResumeState):
-        reads: int = 0
+        locked: bool = False
 
         def load_pending_urls(self, *, include_legacy: bool = True) -> tuple[str, ...]:
-            self.reads += 1
-            # Read 1: no pending file. Read 2: another run has registered a batch.
-            # Under the lock: that run has finished it and removed the file.
-            return (_OLD_PENDING,) if self.reads == 2 else ()
+            # Outside the lock, another run's batch is briefly visible.
+            # Under the lock, that run has finished it and removed the file.
+            if self.locked:
+                return ()
+            return () if not include_legacy else (_OLD_PENDING,)
+
+        def update_pending_urls(
+            self, update: Callable[[tuple[str, ...]], Sequence[str]]
+        ) -> None:
+            self.locked = True
+            try:
+                super().update_pending_urls(update)
+            finally:
+                self.locked = False
 
     state = RegisteredThenFinished()
     extraction = FakeExtractionStage()

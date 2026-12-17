@@ -231,11 +231,11 @@ class AutomationService:
                         2,
                         stderr="career-jobs run auto --resume requires a resume state port.",
                     )
-                # Decide the legacy fallback once, at the first read. Legacy state is
-                # read again under the lock, where an empty file means no file.
+                # Decide the legacy fallback once, at the first read. A run that
+                # registers its batch reads legacy state under the lock instead.
                 urls = self.resume_state.load_pending_urls(include_legacy=False)
                 from_legacy = not urls
-                if from_legacy:
+                if from_legacy and (parsed.dry_run or parsed.search_only):
                     urls = self.resume_state.load_pending_urls()
                 payload = {
                     "mode": "resume",
