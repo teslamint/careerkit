@@ -5139,6 +5139,45 @@ def test_resume_does_not_restore_a_url_another_run_finished_before_registration(
     assert all(_BATCH[1] not in saved for saved in state.saved)
 
 
+def test_resume_does_not_switch_to_legacy_state_when_another_run_emptied_the_file(
+    tmp_path: Path,
+) -> None:
+    state = JobsResumeStateService(workspace=_make_workspace(tmp_path))
+    legacy_url = "https://wanted.example/legacy"
+    state_dir = state.path.parent / "state"
+    state_dir.mkdir(parents=True)
+    (state_dir / ".auto_state_1.json").write_text(
+        json.dumps({"items": {"a": {"url": legacy_url, "status": "pending"}}}),
+        encoding="utf-8",
+    )
+    state.save_pending_urls((_OLD_PENDING,))
+
+    real_update = state.update_pending_urls
+    calls = {"n": 0}
+
+    def update(fn):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            # Another run finishes the last URL before this run takes the lock.
+            state.clear_pending_urls()
+        real_update(fn)
+
+    state.update_pending_urls = update  # type: ignore[method-assign]
+    extraction = FakeExtractionStage()
+    service = AutomationService(
+        search_port=FakeSearchPort(_search_result()),
+        extraction_stage=extraction,
+        screening_stage=FakeScreeningStage(),
+        completion_stage=FakeCompletionStage(),
+        resume_state=state,
+    )
+
+    assert service.run("auto", ["--resume", "--json"]).returncode == 0
+
+    assert all(legacy_url not in call[0] for call in extraction.calls)
+    assert not state.path.exists()
+
+
 def test_update_pending_urls_waits_for_the_lock(tmp_path: Path) -> None:
     state = JobsResumeStateService(workspace=_make_workspace(tmp_path))
     state.path.parent.mkdir(parents=True)

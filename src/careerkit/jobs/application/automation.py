@@ -199,6 +199,7 @@ class AutomationService:
         resume_remainder: tuple[str, ...] = ()
         # Identities that were pending before this run added its own batch.
         prior_identities: set[str] = set()
+        legacy_urls: tuple[str, ...] = ()
 
         def finish(returncode: int, *, stderr: str = "") -> AutomationRunResult:
             if self.result_store is not None and not parsed.dry_run:
@@ -230,7 +231,10 @@ class AutomationService:
                         2,
                         stderr="career-jobs run auto --resume requires a resume state port.",
                     )
-                urls = self.resume_state.load_pending_urls()
+                # Decide the legacy fallback once, at the first read.
+                urls = self.resume_state.load_pending_urls(include_legacy=False)
+                legacy_urls = () if urls else self.resume_state.load_pending_urls()
+                urls = urls or legacy_urls
                 payload = {
                     "mode": "resume",
                     "url_count": len(urls),
@@ -295,8 +299,9 @@ class AutomationService:
                     if parsed.resume:
                         # Pick the batch from the file as it is now, so URLs another
                         # run finished after the first read are not written back.
-                        # The legacy fallback applies only when no pending file exists.
-                        selected = current or resume_state.load_pending_urls()
+                        # Fall back to legacy state only when this run started from it;
+                        # an empty file means another run finished the work.
+                        selected = current or legacy_urls
                         cut = parsed.max_urls if parsed.max_urls is not None else len(selected)
                         urls, resume_remainder = selected[:cut], selected[cut:]
                         payload["url_count"] = len(urls)
