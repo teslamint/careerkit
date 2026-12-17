@@ -5115,6 +5115,30 @@ def test_finishing_run_keeps_changes_another_run_made_meanwhile(tmp_path: Path) 
     assert state.load_pending_urls() == (other_url,)
 
 
+def test_resume_does_not_restore_a_url_another_run_finished_before_registration() -> None:
+    class FinishedBeforeRegistration(FakeResumeState):
+        reads: int = 0
+
+        def load_pending_urls(self, *, include_legacy: bool = True) -> tuple[str, ...]:
+            self.reads += 1
+            # The first, unlocked read sees both URLs; another run then finishes
+            # the second one before this run takes the lock.
+            return self.pending_urls if self.reads == 1 else self.pending_urls[:1]
+
+    state = FinishedBeforeRegistration(pending_urls=_BATCH)
+    service = AutomationService(
+        search_port=FakeSearchPort(_search_result()),
+        extraction_stage=FakeExtractionStage(),
+        screening_stage=FakeScreeningStage(),
+        completion_stage=FakeCompletionStage(),
+        resume_state=state,
+    )
+
+    assert service.run("auto", ["--resume", "--max-urls", "1", "--json"]).returncode == 0
+
+    assert all(_BATCH[1] not in saved for saved in state.saved)
+
+
 def test_update_pending_urls_waits_for_the_lock(tmp_path: Path) -> None:
     state = JobsResumeStateService(workspace=_make_workspace(tmp_path))
     state.path.parent.mkdir(parents=True)

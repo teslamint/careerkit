@@ -285,14 +285,24 @@ class AutomationService:
                 payload["stage"] = "search"
                 return finish(0)
 
-            if self.resume_state is not None and not parsed.dry_run:
+            resume_state = self.resume_state
+            if resume_state is not None and not parsed.dry_run:
                 # Earlier pending work stays; this batch joins it until it finishes.
                 # Legacy .auto_state files stay a --resume-only fallback.
                 def add_batch(current: tuple[str, ...]) -> tuple[str, ...]:
+                    nonlocal urls, resume_remainder
                     prior_identities.update(_url_identity(url) for url in current)
+                    if parsed.resume:
+                        # Pick the batch from the file as it is now, so URLs another
+                        # run finished after the first read are not written back.
+                        # The legacy fallback applies only when no pending file exists.
+                        selected = current or resume_state.load_pending_urls()
+                        cut = parsed.max_urls if parsed.max_urls is not None else len(selected)
+                        urls, resume_remainder = selected[:cut], selected[cut:]
+                        payload["url_count"] = len(urls)
                     return _dedupe_urls((*current, *urls, *resume_remainder))
 
-                self.resume_state.update_pending_urls(add_batch)
+                resume_state.update_pending_urls(add_batch)
             persist_seen()
 
             if self.extraction_stage is None:
