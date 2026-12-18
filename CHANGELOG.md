@@ -5,6 +5,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Security
+- Lock `filelock` 4.6.2, `cross-spawn` 7.1.2, and `minimatch` 11.0.17 (via `eslint` 10.17.0) to clear open Dependabot advisories in `uv.lock` and `package-lock.json`.
+
 ### Added
 - `LOCAL_LLM_REQUEST_OPTIONS` sends extra request-body fields to an OpenAI-compatible local endpoint, so a reasoning model's budget can be lowered per server naming (`chat_template_kwargs`, `reasoning_effort`) instead of a knob this code would have to enumerate.
 - `--resume` flag for auto.py: resume from last incomplete run with stage-based skip
