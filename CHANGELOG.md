@@ -32,6 +32,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - `screening lint` no longer raises `stack-cut-review` for a line that says stack mismatch was *not* the cut reason, and skips `crypto-industry-recommended` for closed postings (#66).
 - A `num_ctx` field in `LOCAL_LLM_REQUEST_OPTIONS` no longer reaches the prompt-size warning: a string value raised `TypeError` after a successful response and lost it, and an integer value warned against a server-side window this code cannot know (#64).
 - An ordinary `career-jobs run auto` run keeps pending URLs an earlier run left behind instead of overwriting them with its own batch; a URL leaves the list only when this batch finished it (#71).
+- Saramin extraction keeps the 근무형태, 급여, and 근무일수 detail fields in 포지션 소개 when the posting body has its own introduction; before, those fields were dropped and screening could not see a stated salary (#73).
 - `summary rebuild` no longer fails on a legacy `migration_source` path that holds an embedded NUL character (#71).
 - Saramin detail cells route the bracketed section labels inside one cell, so a collapsed 자격요건 cell no longer files 우대 items under 자격 요건 or stores "상세보기"/"더보기" chrome as requirements (#63).
 - A demoted screening row drops the citation the evidence check rejected instead of keeping it beside `없음` (#63).
