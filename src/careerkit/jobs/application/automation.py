@@ -886,18 +886,19 @@ class JobsExtractionStage:
         detail_sections = extract_detail_sections(html)
         experience = fields.get("경력", "") or fields.get("경력조건", "")
         location = fields.get("지역", "")
-        introduction = _merge_saramin_intro(body_sections.introduction)
-        if not introduction:
-            parts = []
-            for key in ("근무형태", "급여", "근무일수"):
-                if key in fields:
-                    parts.append(f"{key}: {fields[key]}")
+        # Work conditions come from the detail fields and stay even when the
+        # body has its own introduction; screening reads salary from here.
+        parts = [f"{key}: {fields[key]}" for key in ("근무형태", "급여", "근무일수") if key in fields]
+        body_introduction = _merge_saramin_intro(body_sections.introduction)
+        if body_introduction:
+            parts.append(body_introduction)
+        else:
             has_recognized_sections = any(
                 (body_sections.main_duties, body_sections.requirements, body_sections.preferred)
             )
             if jd_body and not has_recognized_sections:
                 parts.append(jd_body)
-            introduction = "\n".join(parts)
+        introduction = "\n".join(parts)
         main_duties = _saramin_section_text(
             _merge_saramin_section_items(body_sections.main_duties, detail_sections.main_duties)
         )

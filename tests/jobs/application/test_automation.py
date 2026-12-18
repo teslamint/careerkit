@@ -4028,6 +4028,30 @@ def test_jobs_extraction_stage_saramin_builds_manifest_in_source_order_and_witho
 
 
 
+def test_jobs_extraction_stage_saramin_keeps_work_conditions_when_body_has_introduction(tmp_path: Path) -> None:
+    repository = JDRecordRepository(tmp_path / "records")
+    url = f"https://{SARAMIN_HOST}/zf_user/jobs/relay/view?rec_idx=7"
+    detail_url = f"https://m.{SARAMIN_HOST.removeprefix('www.')}/job-search/view?rec_idx=7"
+    stage = JobsExtractionStage(
+        repository=repository,
+        http_client=FakeHttpClient(
+            text_by_url={
+                detail_url: _saramin_detail_html(
+                    job_id="7",
+                    body_html="<h2>지원자격</h2><ul><li>Python</li></ul><h2>기타</h2><p>팀 소개</p>",
+                    detail_pairs=(("근무형태", "정규직"), ("급여", "연봉 5,000 만원")),
+                )
+            }
+        ),
+    )
+
+    batch = stage.extract([url], dry_run=True, screening_only=False)
+
+    assert _section_body(batch.records[0].jd_markdown, "포지션 소개") == (
+        "근무형태: 정규직\n급여: 연봉 5,000 만원\n팀 소개"
+    )
+
+
 def test_jobs_extraction_stage_saramin_does_not_use_long_recognized_only_body_as_introduction(tmp_path: Path) -> None:
     repository = JDRecordRepository(tmp_path / "records")
     url = "https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=123"
