@@ -269,6 +269,27 @@ class TestDetailPageParsing:
         fields = extract_detail_fields(DETAIL_PAGE_HTML)
         assert fields["경력"] == "경력 1~4년"
 
+    def test_extract_salary_drops_minimum_wage_tooltip(self) -> None:
+        html = textwrap.dedent("""\
+            <dl>
+                <dt class="tit">급여</dt>
+                <dd class="desc">
+                    연봉 4,000 만원 (주 40시간)
+                    <div class="toolTipWrap salary_wrap">
+                        <span class="badge salary_badge"><span class="blind">급여</span></span>
+                        <div class="toolTip type2">
+                            <div class="cont">
+                                <p>근무 시간 주 40시간 기준 최저임금은 1,000원 입니다.</p>
+                            </div>
+                            <button type="button" class="btnClose"><span class="blind">닫기</span></button>
+                        </div>
+                    </div>
+                </dd>
+            </dl>
+        """)
+        fields = extract_detail_fields(html)
+        assert fields["급여"] == "연봉 4,000 만원 (주 40시간)"
+
     def test_extract_jd_body(self) -> None:
         body = extract_jd_body(DETAIL_PAGE_HTML, "50000001")
         assert len(body) > 0

@@ -542,6 +542,9 @@ def extract_detail_fields(html: str) -> dict[str, str]:
         re.DOTALL,
     )
     for label, value in pairs:
+        # The 급여 cell appends a tooltip with the legal minimum wage after the
+        # offered amount; drop it so the notice is never read as the offer.
+        value = re.split(r'<div\s+class="toolTipWrap\b', value, maxsplit=1)[0]
         clean = re.sub(r"<[^>]+>", " ", value)
         clean = re.sub(r"\s+", " ", clean).strip()
         fields[label.strip()] = clean
