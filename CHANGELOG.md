@@ -34,6 +34,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - An ordinary `career-jobs run auto` run keeps pending URLs an earlier run left behind instead of overwriting them with its own batch; a URL leaves the list only when this batch finished it (#71).
 - Saramin extraction keeps the 근무형태, 급여, and 근무일수 detail fields in 포지션 소개 when the posting body has its own introduction; before, those fields were dropped and screening could not see a stated salary (#73).
 - Saramin's 급여 detail field no longer carries the site's legal minimum-wage tooltip after the offered amount, so the notice is not stored as part of the salary (#74).
+- The Saramin tooltip cut applies only to the 급여 field's own tooltip, so text after a tooltip in any other detail field is kept (#75).
 - `summary rebuild` no longer fails on a legacy `migration_source` path that holds an embedded NUL character (#71).
 - Saramin detail cells route the bracketed section labels inside one cell, so a collapsed 자격요건 cell no longer files 우대 items under 자격 요건 or stores "상세보기"/"더보기" chrome as requirements (#63).
 - A demoted screening row drops the citation the evidence check rejected instead of keeping it beside `없음` (#63).

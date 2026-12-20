@@ -290,6 +290,20 @@ class TestDetailPageParsing:
         fields = extract_detail_fields(html)
         assert fields["급여"] == "연봉 4,000 만원 (주 40시간)"
 
+    def test_extract_fields_keeps_text_after_other_tooltips(self) -> None:
+        html = textwrap.dedent("""\
+            <dl>
+                <dt class="tit">근무일수</dt>
+                <dd class="desc">
+                    주 5일
+                    <div class="toolTipWrap"><div class="toolTip"><p>안내</p></div></div>
+                    (월~금)
+                </dd>
+            </dl>
+        """)
+        fields = extract_detail_fields(html)
+        assert fields["근무일수"] == "주 5일 안내 (월~금)"
+
     def test_extract_jd_body(self) -> None:
         body = extract_jd_body(DETAIL_PAGE_HTML, "50000001")
         assert len(body) > 0
