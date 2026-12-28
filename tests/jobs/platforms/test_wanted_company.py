@@ -146,6 +146,25 @@ class TestWantedCompanyHttp:
         result = wanted_company_http(12345, http=_FakeHttp(html))
         assert result.description == description.strip()
 
+    def test_id_less_hint_row_between_text_rows_is_skipped(self):
+        # Real streams carry hint rows such as ':HL[...]' with no row id.
+        description = "세 번째 줄 뒤의 회사 소개 문단입니다. " * 5
+        info = dict(SAMPLE_INFO, description="$b")
+        queries = [
+            {"queryKey": ["companyInfo", "12345"], "state": {"data": info}},
+            {"queryKey": ["companySummary", "abc123"], "state": {"data": SAMPLE_SUMMARY}},
+        ]
+        first = "앞 줄 본문입니다. " * 3
+        flight = (
+            "0:" + json.dumps({"dehydrateState": {"queries": queries}}, ensure_ascii=False) + "\n"
+            + f"a:T{len(first.encode('utf-8')):x},{first}"
+            + ':HL["https://asset.example/chunk.css","style"]\n'
+            + f"b:T{len(description.encode('utf-8')):x},{description}"
+        )
+        html = f"<script>self.__next_f.push([1,{json.dumps(flight, ensure_ascii=False)}])</script>"
+        result = wanted_company_http(12345, http=_FakeHttp(html))
+        assert result.description == description.strip()
+
     def test_escaped_dollar_string_is_unescaped(self):
         # Flight prefixes a plain string that starts with "$" with one more "$".
         info = dict(SAMPLE_INFO, description="$$100 투자 유치")
