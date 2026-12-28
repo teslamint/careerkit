@@ -68,6 +68,8 @@ def _wanted_flight_rows(flight: bytes) -> tuple[list[str], dict[str, str]]:
             raise ValueError("invalid Wanted flight row")
         if head.group(2) is not None:
             end = head.end() + int(head.group(3), 16)
+            if end > len(flight):
+                raise ValueError("truncated Wanted flight text row")
             texts[head.group(1).decode("ascii")] = flight[head.end():end].decode("utf-8")
         else:
             newline = flight.find(b"\n", head.end())
@@ -86,7 +88,9 @@ def _resolve_flight_value(value: Any, texts: dict[str, str]) -> Any:
         if value.startswith("$$"):
             return value[1:]
         ref = _FLIGHT_REF_RE.fullmatch(value)
-        if ref is not None and ref.group(1) in texts:
+        if ref is not None:
+            if ref.group(1) not in texts:
+                raise ValueError("unresolved Wanted flight text reference")
             return texts[ref.group(1)]
     return value
 
@@ -152,7 +156,7 @@ def wanted_company_http(
     address = info.get("address") or {}
     full_location = address.get("full_location", "") if isinstance(address, dict) else ""
     if not full_location:
-        full_location = info.get("location", "")
+        full_location = info.get("location") or ""
 
     salary_raw = salary_data.get("salary") if salary_data.get("salary") is not None else detail.get("salary")
     sales_raw = sales_data.get("total") if sales_data.get("total") is not None else detail.get("totalSales")

@@ -165,6 +165,20 @@ class TestWantedCompanyHttp:
         result = wanted_company_http(12345, http=_FakeHttp(html))
         assert result.description == description.strip()
 
+    def test_truncated_text_row_raises(self):
+        info = dict(SAMPLE_INFO, description="$a")
+        queries = [{"queryKey": ["companyInfo", "12345"], "state": {"data": info}}]
+        flight = "0:" + json.dumps({"dehydrateState": {"queries": queries}}, ensure_ascii=False) + "\n" + "a:T5,hel"
+        html = f"<script>self.__next_f.push([1,{json.dumps(flight)}])</script>"
+        with pytest.raises(ValueError, match="truncated"):
+            wanted_company_http(12345, http=_FakeHttp(html))
+
+    def test_unresolved_text_reference_raises(self):
+        info = dict(SAMPLE_INFO, description="$a")
+        queries = [{"queryKey": ["companyInfo", "12345"], "state": {"data": info}}]
+        with pytest.raises(ValueError, match="unresolved"):
+            wanted_company_http(12345, http=_FakeHttp(_flight_html({"queries": queries})))
+
     def test_escaped_dollar_string_is_unescaped(self):
         # Flight prefixes a plain string that starts with "$" with one more "$".
         info = dict(SAMPLE_INFO, description="$$100 투자 유치")
@@ -213,6 +227,12 @@ class TestWantedCompanyHttp:
         html = _make_wanted_company_html(SAMPLE_INFO, summary)
         info = wanted_company_http(12345, http=_FakeHttp(html))
         assert info.left_1y == 0
+
+    def test_null_location_and_address_produce_empty_location(self):
+        info = dict(SAMPLE_INFO, location=None, address=None)
+        html = _make_wanted_company_html(info, SAMPLE_SUMMARY)
+        result = wanted_company_http(12345, http=_FakeHttp(html))
+        assert result.location == ""
 
     def test_string_company_id_coerced(self):
         html = _make_wanted_company_html(SAMPLE_INFO, SAMPLE_SUMMARY)
