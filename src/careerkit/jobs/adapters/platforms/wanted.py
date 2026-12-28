@@ -38,58 +38,73 @@ class WantedCompanyInfo:
     homepage: str
 
 
-_FLIGHT_PUSH_RE = re.compile(r'self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)')
-_FLIGHT_TEXT_ROW_RE = re.compile(r"(?:^|\n)([0-9a-f]+):T([0-9a-f]+),")
+_FLIGHT_PUSH_RE = re.compile(rb'self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)')
+# Hint rows such as ``:HL[...]`` carry no id, so the id may be empty.
+_FLIGHT_ROW_HEAD_RE = re.compile(rb"([0-9a-f]*):(T([0-9a-f]+),)?")
 _FLIGHT_REF_RE = re.compile(r"\$([0-9a-f]+)")
 _DEHYDRATE_STATE_KEY_RE = re.compile(r'"dehydrateState"\s*:\s*')
 
 
-def _wanted_flight_payload(html: str) -> str:
-    """Join the App Router flight chunks the company page streams inline."""
-    chunks = _FLIGHT_PUSH_RE.findall(html)
+def _wanted_flight_payload(html: str) -> bytes:
+    """Join the App Router flight chunks the company page streams inline, as UTF-8."""
+    chunks = _FLIGHT_PUSH_RE.findall(html.encode("utf-8"))
     if not chunks:
         raise ValueError("missing Wanted flight payload")
-    return "".join(json.loads(f'"{chunk}"') for chunk in chunks)
+    return "".join(json.loads(b'"' + chunk + b'"') for chunk in chunks).encode("utf-8")
 
 
-def _wanted_flight_text_rows(flight: str) -> dict[str, str]:
-    """Map hoisted text rows (``<id>:T<hex length>,<text>``) to their text.
+def _wanted_flight_rows(flight: bytes) -> tuple[list[str], dict[str, str]]:
+    """Split the stream into model rows and hoisted text rows, in stream order.
 
-    The length counts UTF-8 bytes, so slice by encoded size, not characters.
+    A model row is ``<id>:<json>\\n``. A text row is ``<id>:T<hex byte length>,<text>``
+    with no terminator, so the next row starts right after the declared byte count.
     """
-    rows: dict[str, str] = {}
-    for match in _FLIGHT_TEXT_ROW_RE.finditer(flight):
-        size = int(match.group(2), 16)
-        # Each character is at least one byte, so `size` characters cover `size` bytes.
-        encoded = flight[match.end():match.end() + size].encode("utf-8")
-        rows[match.group(1)] = encoded[:size].decode("utf-8", errors="strict")
-    return rows
+    models: list[str] = []
+    texts: dict[str, str] = {}
+    pos = 0
+    while pos < len(flight):
+        head = _FLIGHT_ROW_HEAD_RE.match(flight, pos)
+        if head is None:
+            raise ValueError("invalid Wanted flight row")
+        if head.group(2) is not None:
+            end = head.end() + int(head.group(3), 16)
+            texts[head.group(1).decode("ascii")] = flight[head.end():end].decode("utf-8")
+        else:
+            newline = flight.find(b"\n", head.end())
+            end = len(flight) if newline < 0 else newline + 1
+            models.append(flight[head.end():end].decode("utf-8"))
+        pos = end
+    return models, texts
 
 
-def _resolve_flight_refs(value: Any, rows: dict[str, str]) -> Any:
+def _resolve_flight_value(value: Any, texts: dict[str, str]) -> Any:
     if isinstance(value, dict):
-        return {key: _resolve_flight_refs(item, rows) for key, item in value.items()}
+        return {key: _resolve_flight_value(item, texts) for key, item in value.items()}
     if isinstance(value, list):
-        return [_resolve_flight_refs(item, rows) for item in value]
-    if isinstance(value, str):
+        return [_resolve_flight_value(item, texts) for item in value]
+    if isinstance(value, str) and value.startswith("$"):
+        if value.startswith("$$"):
+            return value[1:]
         ref = _FLIGHT_REF_RE.fullmatch(value)
-        if ref is not None and ref.group(1) in rows:
-            return rows[ref.group(1)]
+        if ref is not None and ref.group(1) in texts:
+            return texts[ref.group(1)]
     return value
 
 
 def _extract_wanted_dehydrate_state(html: str) -> dict[str, Any]:
-    flight = _wanted_flight_payload(html)
-    key = _DEHYDRATE_STATE_KEY_RE.search(flight)
-    if key is None:
-        raise ValueError("missing Wanted dehydrateState payload")
-    try:
-        state, _ = json.JSONDecoder().raw_decode(flight, key.end())
-    except json.JSONDecodeError as exc:
-        raise ValueError("invalid Wanted dehydrateState payload") from exc
-    if not isinstance(state, dict):
-        raise ValueError("invalid Wanted dehydrateState payload")
-    return _resolve_flight_refs(state, _wanted_flight_text_rows(flight))
+    models, texts = _wanted_flight_rows(_wanted_flight_payload(html))
+    for model in models:
+        key = _DEHYDRATE_STATE_KEY_RE.search(model)
+        if key is None:
+            continue
+        try:
+            state, _ = json.JSONDecoder().raw_decode(model, key.end())
+        except json.JSONDecodeError as exc:
+            raise ValueError("invalid Wanted dehydrateState payload") from exc
+        if not isinstance(state, dict):
+            raise ValueError("invalid Wanted dehydrateState payload")
+        return _resolve_flight_value(state, texts)
+    raise ValueError("missing Wanted dehydrateState payload")
 
 
 def _find_wanted_company_queries(

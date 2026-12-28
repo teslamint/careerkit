@@ -133,6 +133,29 @@ class TestWantedCompanyHttp:
         with pytest.raises(ValueError, match="companyInfo"):
             wanted_company_http(12345, http=_FakeHttp(html))
 
+    def test_adjacent_text_rows_are_split_by_byte_length(self):
+        # Text rows carry no trailing newline, so two rows can sit back to back.
+        first = "첫 번째 긴 소개 문단입니다. " * 5
+        description = "두 번째 긴 소개 문단입니다. " * 5
+        info = dict(SAMPLE_INFO, description="$b")
+        queries = [
+            {"queryKey": ["companyInfo", "12345"], "state": {"data": info}},
+            {"queryKey": ["companySummary", "abc123"], "state": {"data": SAMPLE_SUMMARY}},
+        ]
+        html = _flight_html({"queries": queries}, text_rows={"a": first, "b": description})
+        result = wanted_company_http(12345, http=_FakeHttp(html))
+        assert result.description == description.strip()
+
+    def test_escaped_dollar_string_is_unescaped(self):
+        # Flight prefixes a plain string that starts with "$" with one more "$".
+        info = dict(SAMPLE_INFO, description="$$100 투자 유치")
+        queries = [
+            {"queryKey": ["companyInfo", "12345"], "state": {"data": info}},
+            {"queryKey": ["companySummary", "abc123"], "state": {"data": SAMPLE_SUMMARY}},
+        ]
+        result = wanted_company_http(12345, http=_FakeHttp(_flight_html({"queries": queries})))
+        assert result.description == "$100 투자 유치"
+
     def test_hoisted_description_reference_is_resolved(self):
         # Long strings are hoisted into a separate text row and referenced as "$<id>".
         description = "긴 회사 소개 문단입니다. " * 10
