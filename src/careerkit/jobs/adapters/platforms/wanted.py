@@ -53,14 +53,16 @@ def _wanted_flight_payload(html: str) -> bytes:
     return "".join(json.loads(b'"' + chunk + b'"') for chunk in chunks).encode("utf-8")
 
 
-def _wanted_flight_rows(flight: bytes) -> tuple[list[str], dict[str, str]]:
+def _wanted_flight_rows(flight: bytes) -> tuple[list[str], dict[str, str], set[str]]:
     """Split the stream into model rows and hoisted text rows, in stream order.
 
     A model row is ``<id>:<json>\\n``. A text row is ``<id>:T<hex byte length>,<text>``
     with no terminator, so the next row starts right after the declared byte count.
+    Returns the model row bodies, the text rows by id, and the model row ids.
     """
     models: list[str] = []
     texts: dict[str, str] = {}
+    model_ids: set[str] = set()
     pos = 0
     while pos < len(flight):
         head = _FLIGHT_ROW_HEAD_RE.match(flight, pos)
@@ -75,28 +77,33 @@ def _wanted_flight_rows(flight: bytes) -> tuple[list[str], dict[str, str]]:
             newline = flight.find(b"\n", head.end())
             end = len(flight) if newline < 0 else newline + 1
             models.append(flight[head.end():end].decode("utf-8"))
+            if head.group(1):
+                model_ids.add(head.group(1).decode("ascii"))
         pos = end
-    return models, texts
+    return models, texts, model_ids
 
 
-def _resolve_flight_value(value: Any, texts: dict[str, str]) -> Any:
+def _resolve_flight_value(value: Any, texts: dict[str, str], model_ids: set[str]) -> Any:
     if isinstance(value, dict):
-        return {key: _resolve_flight_value(item, texts) for key, item in value.items()}
+        return {key: _resolve_flight_value(item, texts, model_ids) for key, item in value.items()}
     if isinstance(value, list):
-        return [_resolve_flight_value(item, texts) for item in value]
+        return [_resolve_flight_value(item, texts, model_ids) for item in value]
     if isinstance(value, str) and value.startswith("$"):
         if value.startswith("$$"):
             return value[1:]
         ref = _FLIGHT_REF_RE.fullmatch(value)
         if ref is not None:
-            if ref.group(1) not in texts:
-                raise ValueError("unresolved Wanted flight text reference")
-            return texts[ref.group(1)]
+            if ref.group(1) in texts:
+                return texts[ref.group(1)]
+            # A reference to an outlined model row is left as is: no field read
+            # here holds one. Only an id absent from the whole stream is broken.
+            if ref.group(1) not in model_ids:
+                raise ValueError("unresolved Wanted flight reference")
     return value
 
 
 def _extract_wanted_dehydrate_state(html: str) -> dict[str, Any]:
-    models, texts = _wanted_flight_rows(_wanted_flight_payload(html))
+    models, texts, model_ids = _wanted_flight_rows(_wanted_flight_payload(html))
     for model in models:
         key = _DEHYDRATE_STATE_KEY_RE.search(model)
         if key is None:
@@ -107,7 +114,7 @@ def _extract_wanted_dehydrate_state(html: str) -> dict[str, Any]:
             raise ValueError("invalid Wanted dehydrateState payload") from exc
         if not isinstance(state, dict):
             raise ValueError("invalid Wanted dehydrateState payload")
-        return _resolve_flight_value(state, texts)
+        return _resolve_flight_value(state, texts, model_ids)
     raise ValueError("missing Wanted dehydrateState payload")
 
 

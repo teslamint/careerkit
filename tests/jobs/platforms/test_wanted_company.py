@@ -173,11 +173,27 @@ class TestWantedCompanyHttp:
         with pytest.raises(ValueError, match="truncated"):
             wanted_company_http(12345, http=_FakeHttp(html))
 
-    def test_unresolved_text_reference_raises(self):
+    def test_reference_absent_from_the_stream_raises(self):
         info = dict(SAMPLE_INFO, description="$a")
         queries = [{"queryKey": ["companyInfo", "12345"], "state": {"data": info}}]
         with pytest.raises(ValueError, match="unresolved"):
             wanted_company_http(12345, http=_FakeHttp(_flight_html({"queries": queries})))
+
+    def test_reference_to_an_outlined_model_row_does_not_fail_the_lookup(self):
+        # "$<id>" can also point at another model row (an object or array) in an
+        # unrelated query; that must not break the company lookup.
+        queries = [
+            {"queryKey": ["companyInfo", "12345"], "state": {"data": SAMPLE_INFO}},
+            {"queryKey": ["companySummary", "abc123"], "state": {"data": SAMPLE_SUMMARY}},
+            {"queryKey": ["companyHire", "12345"], "state": {"data": "$c"}},
+        ]
+        flight = (
+            "0:" + json.dumps({"dehydrateState": {"queries": queries}}, ensure_ascii=False) + "\n"
+            + 'c:{"jobs":[]}\n'
+        )
+        html = f"<script>self.__next_f.push([1,{json.dumps(flight, ensure_ascii=False)}])</script>"
+        result = wanted_company_http(12345, http=_FakeHttp(html))
+        assert result.name == "테스트랩스(커넥팅)"
 
     def test_escaped_dollar_string_is_unescaped(self):
         # Flight prefixes a plain string that starts with "$" with one more "$".
