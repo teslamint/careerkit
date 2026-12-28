@@ -20,6 +20,7 @@ import pytest
 from careerkit.jobs import cli
 from careerkit.jobs.adapters.http import HttpError
 from careerkit.jobs.adapters.platforms.saramin import SaraminAdapter
+from careerkit.jobs.adapters.platforms.wanted import WANTED_BASE_URL
 from careerkit.jobs.adapters.screening.cli_provider import FakeProvider
 from careerkit.jobs.adapters.storage.file_records import JDRecordRepository, StoredJobRecord
 from careerkit.jobs.application.automation import (
@@ -323,25 +324,45 @@ def _write_valid_company_info(tmp_path: Path, slug: str, name: str) -> Path:
     return path
 
 
-def _wanted_html(job_id: str) -> str:
-    payload = {
-        "props": {
-            "pageProps": {
-                "initialData": {
-                    "position": "Senior Backend Engineer",
-                    "company": {"company_name": "GoldenCo"},
-                    "career": {"annual_from": 3, "annual_to": 7},
-                    "address": {"full_location": "Seoul"},
-                    "intro": "서비스 소개",
-                    "main_tasks": "백엔드 시스템 개발",
-                    "requirements": "Python, API",
-                    "preferred_points": "검색 경험",
-                    "benefits": "점심 제공",
-                }
+def _wanted_details(
+    *,
+    position: str = "Senior Backend Engineer",
+    company_name: str = "GoldenCo",
+    company_id: int | None = None,
+    annual_from: int | None = 3,
+    annual_to: int | None = 7,
+    intro: str = "서비스 소개",
+    main_tasks: str = "백엔드 시스템 개발",
+    requirements: str = "Python, API",
+    preferred_points: str = "검색 경험",
+    benefits: str = "점심 제공",
+) -> dict[str, Any]:
+    company: dict[str, Any] = {"name": company_name}
+    if company_id is not None:
+        company["id"] = company_id
+    return {
+        "data": {
+            "job": {
+                "annual_from": annual_from,
+                "annual_to": annual_to,
+                "company": company,
+                "address": {"full_location": "Seoul"},
+                "status": "active",
+                "detail": {
+                    "position": position,
+                    "intro": intro,
+                    "main_tasks": main_tasks,
+                    "requirements": requirements,
+                    "preferred_points": preferred_points,
+                    "benefits": benefits,
+                },
             }
         }
     }
-    return f'<html><script id="__NEXT_DATA__">{json.dumps(payload, ensure_ascii=False)}</script></html>'
+
+
+def _wanted_details_url(job_id: str) -> str:
+    return f"{WANTED_BASE_URL}/api/chaos/jobs/v4/{job_id}/details"
 
 
 def _remember_html() -> str:
@@ -913,7 +934,7 @@ def test_jobs_extraction_stage_continues_after_bad_url_and_reports_failure(tmp_p
     valid_url = "https://www.wanted.co.kr/wd/123456"
     stage = JobsExtractionStage(
         repository=repository,
-        http_client=FakeHttpClient(text_by_url={valid_url: _wanted_html("123456")}),
+        http_client=FakeHttpClient(json_by_url={_wanted_details_url("123456"): _wanted_details()}),
     )
 
     batch = stage.extract(
@@ -937,10 +958,8 @@ def test_extraction_metadata_includes_title_items(tmp_path: Path) -> None:
     stage = JobsExtractionStage(
         repository=repository,
         http_client=FakeHttpClient(
-            text_by_url={
-                wanted_url: _wanted_html("123456"),
-                remember_url: _remember_html(),
-            }
+            text_by_url={remember_url: _remember_html()},
+            json_by_url={_wanted_details_url("123456"): _wanted_details()},
         ),
     )
 
@@ -1004,30 +1023,15 @@ def test_render_human_uses_item_prefix_for_screening_only() -> None:
 def test_jobs_extraction_stage_wanted_separates_intro_and_normalizes_explicit_bullets(tmp_path: Path) -> None:
     repository = JDRecordRepository(tmp_path / "records")
     url = "https://www.wanted.co.kr/wd/123456"
-    payload = {
-        "props": {
-            "pageProps": {
-                "initialData": {
-                    "position": "Senior Backend Engineer",
-                    "company": {"company_name": "GoldenCo"},
-                    "career": {"annual_from": 3, "annual_to": 7},
-                    "address": {"full_location": "Seoul"},
-                    "intro": "• 소개 bullet은 유지",
-                    "main_tasks": "• API 개발\n•데이터 파이프라인 운영\n  • 장애 대응",
-                    "requirements": "• Python\n•FastAPI\n  • 테스트 자동화",
-                    "preferred_points": "• 검색 경험\n•협업 경험",
-                    "benefits": "점심 제공",
-                }
-            }
-        }
-    }
+    details = _wanted_details(
+        intro="• 소개 bullet은 유지",
+        main_tasks="• API 개발\n•데이터 파이프라인 운영\n  • 장애 대응",
+        requirements="• Python\n•FastAPI\n  • 테스트 자동화",
+        preferred_points="• 검색 경험\n•협업 경험",
+    )
     stage = JobsExtractionStage(
         repository=repository,
-        http_client=FakeHttpClient(
-            text_by_url={
-                url: f'<html><script id="__NEXT_DATA__">{json.dumps(payload, ensure_ascii=False)}</script></html>'
-            }
-        ),
+        http_client=FakeHttpClient(json_by_url={_wanted_details_url("123456"): details}),
     )
 
     batch = stage.extract([url], dry_run=True, screening_only=False)
@@ -1376,22 +1380,28 @@ def test_jobs_extraction_stage_resolves_fetchable_platforms_only_from_exact_host
     assert http_client.requested_text == http_client.requested_json == []
 
 
-@pytest.mark.parametrize(
-    ("url", "canonical"),
-    [
-        (f"https://{WANTED_HOST}/wd/123456?utm_source=x", f"https://{WANTED_HOST}/wd/123456"),
-        (f"https://{REMEMBER_HOST}/job/123?utm_source=x", f"https://{REMEMBER_HOST}/job/posting/123"),
-    ],
-)
-def test_jobs_extraction_stage_fetches_a_canonical_url_rebuilt_from_the_job_id(tmp_path: Path, url: str, canonical: str) -> None:
-    html = _wanted_html("123456") if "wd" in url else _remember_html()
-    http_client = FakeHttpClient(text_by_url={canonical: html})
+def test_jobs_extraction_stage_fetches_a_canonical_url_rebuilt_from_the_job_id(tmp_path: Path) -> None:
+    url = f"https://{REMEMBER_HOST}/job/123?utm_source=x"
+    canonical = f"https://{REMEMBER_HOST}/job/posting/123"
+    http_client = FakeHttpClient(text_by_url={canonical: _remember_html()})
     stage = JobsExtractionStage(repository=JDRecordRepository(tmp_path / "records"), http_client=http_client)
 
     batch = stage.extract([url], dry_run=True, screening_only=False)
 
     assert batch.urls == (url,)
     assert http_client.requested_text == [canonical]
+
+
+def test_jobs_extraction_stage_wanted_reads_the_details_api_by_job_id(tmp_path: Path) -> None:
+    url = f"https://{WANTED_HOST}/wd/123456?utm_source=x"
+    http_client = FakeHttpClient(json_by_url={_wanted_details_url("123456"): _wanted_details()})
+    stage = JobsExtractionStage(repository=JDRecordRepository(tmp_path / "records"), http_client=http_client)
+
+    batch = stage.extract([url], dry_run=True, screening_only=False)
+
+    assert batch.urls == (url,)
+    assert http_client.requested_json == [_wanted_details_url("123456")]
+    assert http_client.requested_text == []
 
 
 def test_groupby_extraction_preserves_startup_metadata(tmp_path: Path) -> None:
@@ -3159,28 +3169,13 @@ def test_run_auto_real_services_extract_screen_classify_and_clear_resume_state(t
         runtime_dir=maintenance.runtime_dir,
     )
     resume_state = JobsResumeStateService(workspace=workspace)
-    payload = {
-        "props": {
-            "pageProps": {
-                "initialData": {
-                    "position": "Senior Backend Engineer",
-                    "company": {"company_name": "GoldenCo"},
-                    "career": {"annual_from": 3, "annual_to": 15},
-                    "address": {"full_location": "Seoul"},
-                    "intro": "서비스 소개",
-                    "main_tasks": "• 백엔드 시스템 개발",
-                    "requirements": "• Python\n• API",
-                    "preferred_points": "• 검색 경험",
-                    "benefits": "점심 제공",
-                }
-            }
-        }
-    }
-    http_client = FakeHttpClient(
-        text_by_url={
-            "https://www.wanted.co.kr/wd/123456": f'<html><script id="__NEXT_DATA__">{json.dumps(payload, ensure_ascii=False)}</script></html>',
-        }
+    details = _wanted_details(
+        annual_to=15,
+        main_tasks="• 백엔드 시스템 개발",
+        requirements="• Python\n• API",
+        preferred_points="• 검색 경험",
     )
+    http_client = FakeHttpClient(json_by_url={_wanted_details_url("123456"): details})
     service = AutomationService(
         search_port=FakeSearchPort(_search_result()),
         extraction_stage=JobsExtractionStage(repository=repository, http_client=http_client),
@@ -3311,31 +3306,13 @@ def test_run_auto_and_queue_rescreen_share_the_same_structured_manifest_contract
         repository=repository,
         runtime_dir=maintenance.runtime_dir,
     )
-    payload = {
-        "props": {
-            "pageProps": {
-                "initialData": {
-                    "position": "Senior Backend Engineer",
-                    "company": {"company_name": "GoldenCo"},
-                    "career": {"annual_from": 3, "annual_to": 15},
-                    "address": {"full_location": "Seoul"},
-                    "intro": "서비스 소개",
-                    "main_tasks": "• 백엔드 시스템 개발",
-                    "requirements": "• Python\n• API",
-                    "preferred_points": "• 검색 경험",
-                    "benefits": "점심 제공",
-                }
-            }
-        }
-    }
-    http_client = FakeHttpClient(
-        text_by_url={
-            "https://www.wanted.co.kr/wd/123456": (
-                f'<html><script id="__NEXT_DATA__">'
-                f"{json.dumps(payload, ensure_ascii=False)}</script></html>"
-            ),
-        },
+    details = _wanted_details(
+        annual_to=15,
+        main_tasks="• 백엔드 시스템 개발",
+        requirements="• Python\n• API",
+        preferred_points="• 검색 경험",
     )
+    http_client = FakeHttpClient(json_by_url={_wanted_details_url("123456"): details})
     candidate_context = cli.load_candidate_context(workspace)
     assessment = json.loads(GOLDEN_ASSESSMENT_JSON)
     for match in assessment["matches"]:
@@ -4916,13 +4893,13 @@ def test_resolve_existing_re_extracts_stub_jd(tmp_path: Path, monkeypatch):
 
     class FakeHttp:
         def request_text(self, url, **kw):
-            return _make_wanted_next_data_html(
+            raise NotImplementedError
+        def request_json(self, url, **kw):
+            return _make_wanted_details(
                 company_name="테스트회사",
                 position="시니어 백엔드",
                 requirements="- Python 5년 이상\n- AWS 운영 경험",
             )
-        def request_json(self, url, **kw):
-            raise NotImplementedError
 
     stage = JobsExtractionStage(repository=repo, http_client=FakeHttp())
     result = stage._resolve_existing("https://www.wanted.co.kr/wd/999999")
@@ -4949,7 +4926,7 @@ def test_resolve_existing_keeps_complete_jd(tmp_path: Path):
         def request_text(self, url, **kw):
             raise AssertionError("should not re-extract")
         def request_json(self, url, **kw):
-            raise NotImplementedError
+            raise AssertionError("should not re-extract")
 
     stage = JobsExtractionStage(repository=repo, http_client=FakeHttp())
     result = stage._resolve_existing("https://www.wanted.co.kr/wd/888888")
@@ -4970,40 +4947,28 @@ def test_resolve_existing_returns_original_on_extract_failure(tmp_path: Path):
         def request_text(self, url, **kw):
             raise OSError("network down")
         def request_json(self, url, **kw):
-            raise NotImplementedError
+            raise OSError("network down")
 
     stage = JobsExtractionStage(repository=repo, http_client=FakeHttp())
     result = stage._resolve_existing("https://www.wanted.co.kr/wd/777777")
     assert result.jd_markdown == stub_jd
 
 
-def _make_wanted_next_data_html(
+def _make_wanted_details(
     *, company_name: str, position: str, requirements: str
-) -> str:
-    payload = {
-        "props": {
-            "pageProps": {
-                "initialData": {
-                    "id": 999999,
-                    "position": position,
-                    "company": {
-                        "company_id": 1,
-                        "company_name": company_name,
-                    },
-                    "address": {"full_location": "서울"},
-                    "intro": "",
-                    "main_tasks": "- 서비스 개발",
-                    "requirements": requirements,
-                    "preferred_points": "",
-                    "benefits": "",
-                    "career": {"annual_from": 5, "annual_to": 100},
-                    "status": "active",
-                    "employment_type": "regular",
-                },
-            },
-        },
-    }
-    return f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(payload)}</script>'
+) -> dict[str, Any]:
+    return _wanted_details(
+        position=position,
+        company_name=company_name,
+        company_id=1,
+        annual_from=5,
+        annual_to=100,
+        intro="",
+        main_tasks="- 서비스 개발",
+        requirements=requirements,
+        preferred_points="",
+        benefits="",
+    )
 
 
 _OLD_PENDING = "https://wanted.example/old"

@@ -38,22 +38,66 @@ class WantedCompanyInfo:
     homepage: str
 
 
-def _extract_wanted_next_data(html: str) -> dict[str, Any]:
-    match = re.search(r'<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>', html)
-    if not match:
-        raise ValueError("missing __NEXT_DATA__ payload")
-    return json.loads(match.group(1))
+_FLIGHT_PUSH_RE = re.compile(r'self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)')
+_FLIGHT_TEXT_ROW_RE = re.compile(r"(?:^|\n)([0-9a-f]+):T([0-9a-f]+),")
+_FLIGHT_REF_RE = re.compile(r"\$([0-9a-f]+)")
+_DEHYDRATE_STATE_KEY_RE = re.compile(r'"dehydrateState"\s*:\s*')
+
+
+def _wanted_flight_payload(html: str) -> str:
+    """Join the App Router flight chunks the company page streams inline."""
+    chunks = _FLIGHT_PUSH_RE.findall(html)
+    if not chunks:
+        raise ValueError("missing Wanted flight payload")
+    return "".join(json.loads(f'"{chunk}"') for chunk in chunks)
+
+
+def _wanted_flight_text_rows(flight: str) -> dict[str, str]:
+    """Map hoisted text rows (``<id>:T<hex length>,<text>``) to their text.
+
+    The length counts UTF-8 bytes, so slice by encoded size, not characters.
+    """
+    rows: dict[str, str] = {}
+    for match in _FLIGHT_TEXT_ROW_RE.finditer(flight):
+        size = int(match.group(2), 16)
+        # Each character is at least one byte, so `size` characters cover `size` bytes.
+        encoded = flight[match.end():match.end() + size].encode("utf-8")
+        rows[match.group(1)] = encoded[:size].decode("utf-8", errors="strict")
+    return rows
+
+
+def _resolve_flight_refs(value: Any, rows: dict[str, str]) -> Any:
+    if isinstance(value, dict):
+        return {key: _resolve_flight_refs(item, rows) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_resolve_flight_refs(item, rows) for item in value]
+    if isinstance(value, str):
+        ref = _FLIGHT_REF_RE.fullmatch(value)
+        if ref is not None and ref.group(1) in rows:
+            return rows[ref.group(1)]
+    return value
+
+
+def _extract_wanted_dehydrate_state(html: str) -> dict[str, Any]:
+    flight = _wanted_flight_payload(html)
+    key = _DEHYDRATE_STATE_KEY_RE.search(flight)
+    if key is None:
+        raise ValueError("missing Wanted dehydrateState payload")
+    try:
+        state, _ = json.JSONDecoder().raw_decode(flight, key.end())
+    except json.JSONDecodeError as exc:
+        raise ValueError("invalid Wanted dehydrateState payload") from exc
+    if not isinstance(state, dict):
+        raise ValueError("invalid Wanted dehydrateState payload")
+    return _resolve_flight_refs(state, _wanted_flight_text_rows(flight))
 
 
 def _find_wanted_company_queries(
-    data: dict[str, Any],
+    state: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    queries = (
-        data.get("props", {})
-        .get("pageProps", {})
-        .get("dehydrateState", {})
-        .get("queries", [])
-    )
+    queries = state.get("queries", [])
+    if not isinstance(queries, list):
+        queries = []
     info: dict[str, Any] = {}
     summary: dict[str, Any] = {}
     for q in queries:
@@ -79,8 +123,7 @@ def wanted_company_http(
     client = http or UrllibHttpClient()
     url = f"{WANTED_BASE_URL}/company/{company_id}"
     html = client.request_text(url)
-    data = _extract_wanted_next_data(html)
-    info, summary = _find_wanted_company_queries(data)
+    info, summary = _find_wanted_company_queries(_extract_wanted_dehydrate_state(html))
 
     detail = summary.get("detail") or {}
     salary_data = summary.get("salary") or {}
@@ -128,64 +171,41 @@ def wanted_search_company_id(
 ) -> int | None:
     from urllib.parse import quote
     client = http or UrllibHttpClient()
-    url = f"{WANTED_BASE_URL}/search?query={quote(company_name)}&tab=company"
+    # The search page no longer server-renders company results; the
+    # search API returns the same company items.
+    url = f"{WANTED_BASE_URL}/api/chaos/search/v1/company?query={quote(company_name)}"
     try:
-        html = client.request_text(url)
+        payload = client.request_json(url, headers=WANTED_HEADERS)
     except (OSError, RuntimeError, ValueError):
         return None
-    try:
-        data = _extract_wanted_next_data(html)
-    except ValueError:
+    if not isinstance(payload, dict):
         return None
-
-    companies = (
-        data.get("props", {})
-        .get("pageProps", {})
-        .get("dehydrateState", {})
-        .get("queries", [])
-    )
-    if not isinstance(companies, (list, tuple)):
+    results = payload.get("data", [])
+    if not isinstance(results, list):
         return None
-    for q in companies:
-        if not isinstance(q, dict):
+    for item in results:
+        if not isinstance(item, dict):
             continue
-        qk = q.get("queryKey", [])
-        if not isinstance(qk, (list, tuple)):
+        raw_name = item.get("name")
+        if not isinstance(raw_name, str):
             continue
-        if not any("company" in str(k).lower() for k in qk):
+        name = raw_name.strip()
+        if not name:
             continue
-        state = q.get("state")
-        if not isinstance(state, dict):
+        if _normalize_for_match(name) != _normalize_for_match(company_name):
             continue
-        state_data = state.get("data")
-        if not isinstance(state_data, dict):
+        cid = item.get("id")
+        if cid is None:
             continue
-        results = state_data.get("data", [])
-        if not isinstance(results, list):
+        if not _verify_corroboration(item, verify_industry, verify_location):
             continue
-        for item in results:
-            if not isinstance(item, dict):
-                continue
-            raw_name = item.get("name")
-            if not isinstance(raw_name, str):
-                continue
-            name = raw_name.strip()
-            if not name:
-                continue
-            if _normalize_for_match(name) != _normalize_for_match(company_name):
-                continue
-            cid = item.get("id")
-            if cid is None:
-                continue
-            if not _verify_corroboration(item, verify_industry, verify_location):
-                continue
-            try:
-                company_id = int(cid)
-            except (TypeError, ValueError):
-                continue
-            if company_id <= 0:
-                continue
-            return company_id
+        try:
+            company_id = int(cid)
+        except (TypeError, ValueError):
+            continue
+        if company_id <= 0:
+            continue
+        return company_id
     return None
 
 
