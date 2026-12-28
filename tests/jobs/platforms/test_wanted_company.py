@@ -173,6 +173,16 @@ class TestWantedCompanyHttp:
         with pytest.raises(ValueError, match="truncated"):
             wanted_company_http(12345, http=_FakeHttp(html))
 
+    def test_unterminated_final_row_raises(self):
+        # A stream cut inside a text row header ("a:T") leaves an unterminated
+        # model row; registering "a" as a model id would hide the missing text.
+        info = dict(SAMPLE_INFO, description="$a")
+        queries = [{"queryKey": ["companyInfo", "12345"], "state": {"data": info}}]
+        flight = "0:" + json.dumps({"dehydrateState": {"queries": queries}}, ensure_ascii=False) + "\n" + "a:T"
+        html = f"<script>self.__next_f.push([1,{json.dumps(flight)}])</script>"
+        with pytest.raises(ValueError, match="truncated"):
+            wanted_company_http(12345, http=_FakeHttp(html))
+
     def test_reference_absent_from_the_stream_raises(self):
         info = dict(SAMPLE_INFO, description="$a")
         queries = [{"queryKey": ["companyInfo", "12345"], "state": {"data": info}}]
@@ -366,12 +376,12 @@ class TestWantedSearchCompanyId:
     def test_http_failure_returns_none(self):
         class _FailHttp:
             def request_text(self, url, **kw):
-                raise OSError("network down")
+                raise AssertionError("company search must use the JSON API")
 
             def request_json(self, url, **kw):
-                raise NotImplementedError
+                raise OSError("network down")
 
-        result = wanted_search_company_id("테스트랩스", http=_FailHttp())
+        result = wanted_search_company_id("테스트랩스", verify_industry="IT", http=_FailHttp())
         assert result is None
 
     def test_empty_results_returns_none(self):

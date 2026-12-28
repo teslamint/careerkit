@@ -75,7 +75,11 @@ def _wanted_flight_rows(flight: bytes) -> tuple[list[str], dict[str, str], set[s
             texts[head.group(1).decode("ascii")] = flight[head.end():end].decode("utf-8")
         else:
             newline = flight.find(b"\n", head.end())
-            end = len(flight) if newline < 0 else newline + 1
+            if newline < 0:
+                # Every model row ends with a newline; a missing one means the
+                # stream was cut, possibly inside a text row header.
+                raise ValueError("truncated Wanted flight model row")
+            end = newline + 1
             models.append(flight[head.end():end].decode("utf-8"))
             if head.group(1):
                 model_ids.add(head.group(1).decode("ascii"))
