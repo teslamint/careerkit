@@ -982,6 +982,65 @@ class TestSaraminSectionExtraction:
         assert sections.requirements == ("- Python 경험",)
         assert sections.preferred == ()
 
+    @pytest.mark.parametrize(
+        "heading",
+        [
+            "🏠 근무조건 및 근무환경",
+            "근무조건 및 환경",
+            "[처우]",
+            "전형절차 및 제출서류",
+            "전형절차 및 접수방법",
+            "🚀 채용절차 및 접수방법",
+            "접수기간 및 방법",
+            "📋 필수 제출서류",
+            "🛎️ 유의사항",
+            "기타 유의사항",
+        ],
+    )
+    def test_extract_jd_sections_stops_requirements_at_compound_condition_headings(
+        self, heading: str
+    ) -> None:
+        # Saramin's template joins these into one heading; the lines under them
+        # are conditions or application steps, not requirements.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<div>📋 주요업무</div><div>• API 개발</div>"
+                "<div>📋 자격요건</div><div>• Python 경험</div>"
+                f"<div>{heading}</div><div>• 근무형태</div><div>계약직</div>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.main_duties == ("- API 개발",)
+        assert sections.requirements == ("- Python 경험",)
+
+    def test_extract_jd_sections_stops_eligibility_table_at_condition_heading(self) -> None:
+        # The template's 지원자격 table (학력/성별/연령) is followed by a
+        # 근무조건 및 근무환경 table whose rows must not become requirements.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<h2>모집부문 및 자격요건</h2>"
+                "<p>주요업무</p><p>- API 개발</p>"
+                "<p>자격요건</p><p>- Python 경험</p>"
+                "<p>우대사항</p><p>- AWS 경험</p>"
+                "<h2>지원자격</h2><table><tr><td><b>학력</b></td><td>대졸 이상</td></tr></table>"
+                "<h2>근무조건 및 근무환경</h2>"
+                "<table><tr><td><b>근무형태</b></td><td>계약직</td></tr>"
+                "<tr><td><b>급여</b></td><td>면접후 결정</td></tr></table>"
+                "<h2>전형절차 및 제출서류</h2><p>서류전형</p>"
+            ),
+        )
+
+        requirements = extract_jd_sections(html, "123").requirements
+
+        assert "- 계약직" not in requirements
+        assert "- 면접후 결정" not in requirements
+        assert "- 서류전형" not in requirements
+        assert "- Python 경험" in requirements
+
     def test_extract_jd_sections_reads_plain_text_sections_inside_generic_headings(self) -> None:
         html = _detail_html(
             job_id="123",

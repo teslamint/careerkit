@@ -38,6 +38,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - Listing records skips dot-directories that other tools leave inside the record store, instead of failing the whole listing on an invalid id (#77).
 - Saramin's 급여 detail field no longer carries the site's legal minimum-wage tooltip after the offered amount, so the notice is not stored as part of the salary (#74).
 - The Saramin tooltip cut applies only to the 급여 field's own tooltip, so text after a tooltip in any other detail field is kept (#75).
+- Saramin extraction ends a requirement or preference section at the template's joined headings (`근무조건 및 근무환경`, `전형절차 및 제출서류`, `접수기간 및 방법`, `처우`, `유의사항` and similar). Before, the employment type, work hours, location, salary, and application steps below them were stored as requirements and screened against the resume (#79).
 - `summary rebuild` no longer fails on a legacy `migration_source` path that holds an embedded NUL character (#71).
 - Saramin detail cells route the bracketed section labels inside one cell, so a collapsed 자격요건 cell no longer files 우대 items under 자격 요건 or stores "상세보기"/"더보기" chrome as requirements (#63).
 - A demoted screening row drops the citation the evidence check rejected instead of keeping it beside `없음` (#63).

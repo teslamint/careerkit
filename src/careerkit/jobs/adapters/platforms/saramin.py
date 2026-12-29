@@ -76,6 +76,20 @@ _SECTION_ALIASES = {
 _SECTION_BOUNDARIES = {
     "근무조건",
     "근무환경",
+    # Saramin's posting template joins these into one heading, so the plain
+    # names above never match and the rows below them read as requirements.
+    # Bare "제출서류", "접수방법" and "급여조건" are left out: some postings
+    # resume their requirement list after them without a new heading.
+    "근무조건및근무환경",
+    "근무조건및환경",
+    "처우",
+    "전형절차및제출서류",
+    "전형절차및접수방법",
+    "채용절차및접수방법",
+    "접수기간및방법",
+    "필수제출서류",
+    "유의사항",
+    "기타유의사항",
     "복리후생",
     "혜택",
     "혜택및복지",
