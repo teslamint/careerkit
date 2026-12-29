@@ -261,15 +261,22 @@ def _sections_from_body_html(body_html: str) -> SaraminJDSections:
     # Choose by the section headings each parser recognised, not by which
     # sections ended up non-empty: a boundary that empties a section must not
     # hand the body to the parser that missed a heading.
-    line_section_count = len(_line_section_targets(body_html))
-    structured_section_count = len(
-        {
-            _SECTION_ALIASES[heading]
-            for heading in (_normalize_saramin_heading(match.group(2)) for match in matches)
-            if heading in _SECTION_ALIASES
-        }
-    )
-    return line_sections if line_section_count > structured_section_count else structured_sections
+    line_targets = _line_section_targets(body_html)
+    structured_targets = {
+        _SECTION_ALIASES[heading]
+        for heading in (_normalize_saramin_heading(match.group(2)) for match in matches)
+        if heading in _SECTION_ALIASES
+    }
+    if len(line_targets) > len(structured_targets):
+        return line_sections
+    # On a tie, keep the line parser when only it saw a 자격요건 heading; the
+    # heading parser would file those requirements under the previous section.
+    if (
+        len(line_targets) == len(structured_targets)
+        and "requirements" in line_targets - structured_targets
+    ):
+        return line_sections
+    return structured_sections
 
 
 def extract_jd_sections(html: str, job_id: str) -> SaraminJDSections:
@@ -345,7 +352,9 @@ def _append_detail_value(sections: dict[str, list[str]], target: str, value: str
     collected: list[str] = []
 
     def flush() -> None:
-        if current:
+        if current == "introduction":
+            _append_section(sections, current, list(collected))
+        elif current:
             _append_section(sections, current, [f"- {item}" for item in collected])
         collected.clear()
 
@@ -356,6 +365,10 @@ def _append_detail_value(sections: dict[str, list[str]], target: str, value: str
         if heading in _SECTION_ALIASES:
             flush()
             current = _SECTION_ALIASES[heading]
+            continue
+        if heading in _CONDITION_HEADINGS:
+            flush()
+            current = "introduction"
             continue
         if heading in _SECTION_BOUNDARIES:
             flush()

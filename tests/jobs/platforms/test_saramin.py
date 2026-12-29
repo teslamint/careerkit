@@ -1131,6 +1131,36 @@ class TestSaraminSectionExtraction:
 
         assert sections.requirements == ("- Python 경험", "- AWS 경험")
 
+    def test_extract_detail_sections_keeps_condition_rows_in_introduction(self) -> None:
+        # A detail cell can carry pay under a joined condition heading; the row
+        # must reach 포지션 소개 rather than vanish with the boundary.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body("<p>ignored</p>"),
+            detail_pairs=(("자격요건", "Python 경험<br>근무조건 및 환경<br>급여: 연봉 5,000만원"),),
+        )
+
+        sections = extract_detail_sections(html)
+
+        assert sections.requirements == ("- Python 경험",)
+        assert sections.introduction == ("급여: 연봉 5,000만원",)
+
+    def test_extract_jd_sections_keeps_plain_requirements_on_a_heading_count_tie(self) -> None:
+        # Both parsers recognise two sections, but only the line parser saw the
+        # plain-text 자격요건 heading; it must win the tie.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<h2>담당업무</h2><p>API 개발</p><p>자격요건</p><p>Python 경험</p>"
+                "<h2>우대사항</h2><h2>근무조건 및 환경</h2><p>연봉 5,000만원</p>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.main_duties == ("- API 개발",)
+        assert sections.requirements[0] == "- Python 경험"
+
     def test_extract_detail_sections_drops_marker_only_rows(self) -> None:
         html = _detail_html(
             job_id="123",

@@ -4029,6 +4029,32 @@ def test_jobs_extraction_stage_saramin_keeps_work_conditions_when_body_has_intro
     )
 
 
+def test_jobs_extraction_stage_saramin_keeps_detail_cell_conditions_in_introduction(tmp_path: Path) -> None:
+    # Pay that only a detail cell carries, under a joined condition heading,
+    # must reach 포지션 소개 instead of leaving the stored JD.
+    repository = JDRecordRepository(tmp_path / "records")
+    url = f"https://{SARAMIN_HOST}/zf_user/jobs/relay/view?rec_idx=7"
+    detail_url = f"https://m.{SARAMIN_HOST.removeprefix('www.')}/job-search/view?rec_idx=7"
+    stage = JobsExtractionStage(
+        repository=repository,
+        http_client=FakeHttpClient(
+            text_by_url={
+                detail_url: _saramin_detail_html(
+                    job_id="7",
+                    body_html="<h2>지원자격</h2><ul><li>Python</li></ul>",
+                    detail_pairs=(("자격요건", "FastAPI<br>근무조건 및 환경<br>급여: 연봉 5,000만원"),),
+                )
+            }
+        ),
+    )
+
+    batch = stage.extract([url], dry_run=True, screening_only=False)
+
+    markdown = batch.records[0].jd_markdown
+    assert "급여: 연봉 5,000만원" in _section_body(markdown, "포지션 소개")
+    assert "연봉" not in _section_body(markdown, "자격 요건")
+
+
 def test_jobs_extraction_stage_saramin_does_not_use_long_recognized_only_body_as_introduction(tmp_path: Path) -> None:
     repository = JDRecordRepository(tmp_path / "records")
     url = "https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx=123"
