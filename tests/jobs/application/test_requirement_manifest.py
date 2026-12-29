@@ -909,6 +909,34 @@ def test_extract_requirement_manifest_parses_black_square_bullet() -> None:
     assert manifest.ambiguous_qualifications is False
 
 
+def test_extract_requirement_manifest_parses_arae_a_bullet_without_space() -> None:
+    manifest = extract_requirement_manifest(
+        """
+## 자격 요건
+\u318d백엔드 개발 경력 5년 이상
+\u318d RDBMS 설계 경험
+""".strip()
+    )
+
+    assert [item.text for item in manifest.parents] == [
+        "백엔드 개발 경력 5년 이상",
+        "RDBMS 설계 경험",
+    ]
+    assert all(p.kind == RequirementKind.REQUIRED for p in manifest.parents)
+
+
+def test_spaced_bullet_markers_still_need_a_space() -> None:
+    manifest = extract_requirement_manifest(
+        """
+## 자격 요건
+- 서버 개발 경험
+-1년 이상이면 무관
+""".strip()
+    )
+
+    assert [item.text for item in manifest.parents] == ["서버 개발 경험"]
+
+
 def test_extract_requirement_manifest_black_square_parent_with_dash_children() -> None:
     manifest = extract_requirement_manifest(
         """

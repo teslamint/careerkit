@@ -46,7 +46,11 @@ class _ParentDraft:
 
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*\S)\s*$")
 BRACKET_HEADING_RE = re.compile(r"^\[([^\]]+)\]\s*$")
-BULLET_RE = re.compile(r"^(?P<indent>\s*)(?P<marker>[-*+•·◦■▪◼◾])\s+(?P<text>.*\S)\s*$")
+# U+318D (HANGUL LETTER ARAEA) is a full-width glyph that Korean postings often write directly
+# against the text, so it does not need the space the ASCII-like markers need.
+BULLET_RE = re.compile(
+    r"^(?P<indent>\s*)(?:(?P<marker>[-*+•·◦■▪◼◾])\s+|(?P<tight>\u318d)\s*)(?P<text>.*\S)\s*$"
+)
 SQUARE_MARKERS = frozenset("■▪◼◾")
 NUMBERED_RE = re.compile(r"^(?P<indent>\s*)\d+[.)]\s+(?P<text>.*\S)\s*$")
 DELIMITER_RE = re.compile(r",|·|;|/")
