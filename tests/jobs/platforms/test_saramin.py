@@ -1145,9 +1145,9 @@ class TestSaraminSectionExtraction:
         assert sections.requirements == ("- Python 경험",)
         assert sections.introduction == ("급여: 연봉 5,000만원",)
 
-    def test_extract_jd_sections_keeps_plain_requirements_on_a_heading_count_tie(self) -> None:
-        # Both parsers recognise two sections, but only the line parser saw the
-        # plain-text 자격요건 heading; it must win the tie.
+    def test_extract_jd_sections_splits_adjacent_headings_into_separate_lines(self) -> None:
+        # Two adjacent <h2> headings must not merge into one line, or the line
+        # parser misses the condition heading and keeps its rows as requirements.
         html = _detail_html(
             job_id="123",
             encoded_body=_encode_body(
@@ -1159,7 +1159,9 @@ class TestSaraminSectionExtraction:
         sections = extract_jd_sections(html, "123")
 
         assert sections.main_duties == ("- API 개발",)
-        assert sections.requirements[0] == "- Python 경험"
+        assert sections.requirements == ("- Python 경험",)
+        assert sections.preferred == ()
+        assert sections.introduction == ("연봉 5,000만원",)
 
     def test_extract_detail_sections_drops_marker_only_rows(self) -> None:
         html = _detail_html(

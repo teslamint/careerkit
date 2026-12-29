@@ -132,8 +132,8 @@ def _fragment_lines(fragment: str) -> list[str]:
     normalized = fragment
     normalized = re.sub(r"<br\s*/?>", "\n", normalized, flags=re.IGNORECASE)
     normalized = re.sub(r"<(?:li)[^>]*>", "\n- ", normalized, flags=re.IGNORECASE)
-    normalized = re.sub(r"</(?:li|p|div|ul|ol|table|tr|section)>", "\n", normalized, flags=re.IGNORECASE)
-    normalized = re.sub(r"<(?:p|div|ul|ol|table|tr|section)[^>]*>", "\n", normalized, flags=re.IGNORECASE)
+    normalized = re.sub(r"</(?:li|p|div|ul|ol|table|tr|section|h[1-6])>", "\n", normalized, flags=re.IGNORECASE)
+    normalized = re.sub(r"<(?:p|div|ul|ol|table|tr|section|h[1-6])[^>]*>", "\n", normalized, flags=re.IGNORECASE)
     normalized = re.sub(r"<[^>]+>", " ", normalized)
     normalized = html_lib.unescape(normalized)
     lines: list[str] = []
@@ -267,16 +267,7 @@ def _sections_from_body_html(body_html: str) -> SaraminJDSections:
         for heading in (_normalize_saramin_heading(match.group(2)) for match in matches)
         if heading in _SECTION_ALIASES
     }
-    if len(line_targets) > len(structured_targets):
-        return line_sections
-    # On a tie, keep the line parser when only it saw a 자격요건 heading; the
-    # heading parser would file those requirements under the previous section.
-    if (
-        len(line_targets) == len(structured_targets)
-        and "requirements" in line_targets - structured_targets
-    ):
-        return line_sections
-    return structured_sections
+    return line_sections if len(line_targets) > len(structured_targets) else structured_sections
 
 
 def extract_jd_sections(html: str, job_id: str) -> SaraminJDSections:
