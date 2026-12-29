@@ -218,9 +218,11 @@ def _sections_from_body_lines(body_html: str) -> SaraminJDSections:
 
 
 def _line_section_targets(body_html: str) -> set[str]:
+    # A label that ends the body, such as a trailing 우대사항, is not a section.
+    lines = _fragment_lines(body_html)
     return {
         _SECTION_ALIASES[heading]
-        for heading in map(_normalize_saramin_heading, _fragment_lines(body_html))
+        for heading in map(_normalize_saramin_heading, lines[:-1])
         if heading in _SECTION_ALIASES
     }
 

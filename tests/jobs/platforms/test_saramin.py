@@ -1145,6 +1145,22 @@ class TestSaraminSectionExtraction:
         assert sections.requirements == ("- Python 경험",)
         assert sections.introduction == ("급여: 연봉 5,000만원",)
 
+    def test_extract_jd_sections_ignores_a_trailing_section_label_when_choosing_a_parser(self) -> None:
+        # A 우대사항 label that ends the body has no section under it; counting it
+        # handed the body to the line parser, which kept 기타 content as requirements.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<h2>자격요건</h2><p>Python 경험</p>"
+                "<h2>기타</h2><p>팀 소개</p><p>우대사항</p>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.requirements == ("Python 경험",)
+        assert "팀 소개" in sections.introduction
+
     def test_extract_jd_sections_splits_adjacent_headings_into_separate_lines(self) -> None:
         # Two adjacent <h2> headings must not merge into one line, or the line
         # parser misses the condition heading and keeps its rows as requirements.
