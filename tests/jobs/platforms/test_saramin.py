@@ -1016,6 +1016,26 @@ class TestSaraminSectionExtraction:
         assert sections.main_duties == ("- API 개발",)
         assert sections.requirements == ("- Python 경험",)
 
+    def test_extract_jd_sections_keeps_requirements_when_a_boundary_empties_a_section(self) -> None:
+        # The line parser finds the plain-text 자격요건 heading that the heading
+        # parser misses. A boundary emptying 우대사항 must not hand the body back
+        # to the heading parser, which would file 자격요건 under 담당업무.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<h2>담당업무</h2><p>API 개발</p>"
+                "<p>자격요건</p><p>Python 경험</p>"
+                "<h2>우대사항</h2>"
+                "<p>근무조건 및 환경</p><p>계약직</p>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.main_duties == ("- API 개발",)
+        assert sections.requirements == ("- Python 경험",)
+        assert sections.preferred == ()
+
     def test_extract_jd_sections_stops_eligibility_table_at_condition_heading(self) -> None:
         # The template's 지원자격 table (학력/성별/연령) is followed by a
         # 근무조건 및 근무환경 table whose rows must not become requirements.

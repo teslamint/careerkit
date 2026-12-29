@@ -213,6 +213,14 @@ def _sections_from_body_lines(body_html: str) -> SaraminJDSections:
     )
 
 
+def _line_section_targets(body_html: str) -> set[str]:
+    return {
+        _SECTION_ALIASES[heading]
+        for heading in map(_normalize_saramin_heading, _fragment_lines(body_html))
+        if heading in _SECTION_ALIASES
+    }
+
+
 def _sections_from_body_html(body_html: str) -> SaraminJDSections:
     if not body_html:
         return _empty_sections()
@@ -246,13 +254,16 @@ def _sections_from_body_html(body_html: str) -> SaraminJDSections:
         preferred=tuple(sections["preferred"]),
     )
     line_sections = _sections_from_body_lines(body_html)
-    line_section_count = sum(
-        bool(section)
-        for section in (line_sections.main_duties, line_sections.requirements, line_sections.preferred)
-    )
-    structured_section_count = sum(
-        bool(section)
-        for section in (structured_sections.main_duties, structured_sections.requirements, structured_sections.preferred)
+    # Choose by the section headings each parser recognised, not by which
+    # sections ended up non-empty: a boundary that empties a section must not
+    # hand the body to the parser that missed a heading.
+    line_section_count = len(_line_section_targets(body_html))
+    structured_section_count = len(
+        {
+            _SECTION_ALIASES[heading]
+            for heading in (_normalize_saramin_heading(match.group(2)) for match in matches)
+            if heading in _SECTION_ALIASES
+        }
     )
     return line_sections if line_section_count > structured_section_count else structured_sections
 
