@@ -1,15 +1,26 @@
 from __future__ import annotations
 
 import json
+from typing import Any
+from urllib.parse import quote
 
 import pytest
 
 from careerkit.jobs.adapters.platforms.wanted import (
+    WANTED_BASE_URL,
     format_wanted_company_markdown,
     wanted_company_http,
     wanted_company_matches,
     wanted_search_company_id,
 )
+
+
+def _flight_html(dehydrate_state: dict, *, text_rows: dict[str, str] | None = None) -> str:
+    """Build an App Router page whose flight stream carries ``dehydrateState``."""
+    flight = "0:" + json.dumps({"dehydrateState": dehydrate_state}, ensure_ascii=False) + "\n"
+    for row_id, text in (text_rows or {}).items():
+        flight += f"{row_id}:T{len(text.encode('utf-8')):x},{text}"
+    return f"<script>self.__next_f.push([1,{json.dumps(flight, ensure_ascii=False)}])</script>"
 
 
 def _make_wanted_company_html(info: dict, summary: dict) -> str:
@@ -18,14 +29,7 @@ def _make_wanted_company_html(info: dict, summary: dict) -> str:
         {"queryKey": ["companySummary", "abc123"], "state": {"data": summary}},
         {"queryKey": ["companyHire", "12345"], "state": {"data": {"jobs": []}}},
     ]
-    payload = {
-        "props": {
-            "pageProps": {
-                "dehydrateState": {"queries": queries},
-            },
-        },
-    }
-    return f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(payload)}</script>'
+    return _flight_html({"mutations": [], "queries": queries})
 
 
 SAMPLE_INFO = {
@@ -71,6 +75,19 @@ class _FakeHttp:
         raise NotImplementedError
 
 
+class _FakeSearchApi:
+    def __init__(self, payload: Any):
+        self._payload = payload
+        self.urls: list[str] = []
+
+    def request_text(self, url: str, **kw) -> str:
+        raise AssertionError("company search must use the JSON API")
+
+    def request_json(self, url: str, **kw) -> Any:
+        self.urls.append(url)
+        return self._payload
+
+
 class TestWantedCompanyHttp:
     def test_parses_full_data(self):
         html = _make_wanted_company_html(SAMPLE_INFO, SAMPLE_SUMMARY)
@@ -107,15 +124,108 @@ class TestWantedCompanyHttp:
         info = wanted_company_http(12345, http=_FakeHttp(html))
         assert info.total_sales_eok == 38.3
 
-    def test_missing_next_data_raises(self):
-        with pytest.raises(ValueError, match="missing __NEXT_DATA__"):
+    def test_missing_flight_payload_raises(self):
+        with pytest.raises(ValueError, match="missing Wanted flight payload"):
             wanted_company_http(12345, http=_FakeHttp("<html></html>"))
 
     def test_missing_company_info_query_raises(self):
-        payload = {"props": {"pageProps": {"dehydrateState": {"queries": []}}}}
-        html = f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(payload)}</script>'
+        html = _flight_html({"mutations": [], "queries": []})
         with pytest.raises(ValueError, match="companyInfo"):
             wanted_company_http(12345, http=_FakeHttp(html))
+
+    def test_adjacent_text_rows_are_split_by_byte_length(self):
+        # Text rows carry no trailing newline, so two rows can sit back to back.
+        first = "첫 번째 긴 소개 문단입니다. " * 5
+        description = "두 번째 긴 소개 문단입니다. " * 5
+        info = dict(SAMPLE_INFO, description="$b")
+        queries = [
+            {"queryKey": ["companyInfo", "12345"], "state": {"data": info}},
+            {"queryKey": ["companySummary", "abc123"], "state": {"data": SAMPLE_SUMMARY}},
+        ]
+        html = _flight_html({"queries": queries}, text_rows={"a": first, "b": description})
+        result = wanted_company_http(12345, http=_FakeHttp(html))
+        assert result.description == description.strip()
+
+    def test_id_less_hint_row_between_text_rows_is_skipped(self):
+        # Real streams carry hint rows such as ':HL[...]' with no row id.
+        description = "세 번째 줄 뒤의 회사 소개 문단입니다. " * 5
+        info = dict(SAMPLE_INFO, description="$b")
+        queries = [
+            {"queryKey": ["companyInfo", "12345"], "state": {"data": info}},
+            {"queryKey": ["companySummary", "abc123"], "state": {"data": SAMPLE_SUMMARY}},
+        ]
+        first = "앞 줄 본문입니다. " * 3
+        flight = (
+            "0:" + json.dumps({"dehydrateState": {"queries": queries}}, ensure_ascii=False) + "\n"
+            + f"a:T{len(first.encode('utf-8')):x},{first}"
+            + ':HL["https://asset.example/chunk.css","style"]\n'
+            + f"b:T{len(description.encode('utf-8')):x},{description}"
+        )
+        html = f"<script>self.__next_f.push([1,{json.dumps(flight, ensure_ascii=False)}])</script>"
+        result = wanted_company_http(12345, http=_FakeHttp(html))
+        assert result.description == description.strip()
+
+    def test_truncated_text_row_raises(self):
+        info = dict(SAMPLE_INFO, description="$a")
+        queries = [{"queryKey": ["companyInfo", "12345"], "state": {"data": info}}]
+        flight = "0:" + json.dumps({"dehydrateState": {"queries": queries}}, ensure_ascii=False) + "\n" + "a:T5,hel"
+        html = f"<script>self.__next_f.push([1,{json.dumps(flight)}])</script>"
+        with pytest.raises(ValueError, match="truncated"):
+            wanted_company_http(12345, http=_FakeHttp(html))
+
+    def test_unterminated_final_row_raises(self):
+        # A stream cut inside a text row header ("a:T") leaves an unterminated
+        # model row; registering "a" as a model id would hide the missing text.
+        info = dict(SAMPLE_INFO, description="$a")
+        queries = [{"queryKey": ["companyInfo", "12345"], "state": {"data": info}}]
+        flight = "0:" + json.dumps({"dehydrateState": {"queries": queries}}, ensure_ascii=False) + "\n" + "a:T"
+        html = f"<script>self.__next_f.push([1,{json.dumps(flight)}])</script>"
+        with pytest.raises(ValueError, match="truncated"):
+            wanted_company_http(12345, http=_FakeHttp(html))
+
+    def test_reference_absent_from_the_stream_raises(self):
+        info = dict(SAMPLE_INFO, description="$a")
+        queries = [{"queryKey": ["companyInfo", "12345"], "state": {"data": info}}]
+        with pytest.raises(ValueError, match="unresolved"):
+            wanted_company_http(12345, http=_FakeHttp(_flight_html({"queries": queries})))
+
+    def test_reference_to_an_outlined_model_row_does_not_fail_the_lookup(self):
+        # "$<id>" can also point at another model row (an object or array) in an
+        # unrelated query; that must not break the company lookup.
+        queries = [
+            {"queryKey": ["companyInfo", "12345"], "state": {"data": SAMPLE_INFO}},
+            {"queryKey": ["companySummary", "abc123"], "state": {"data": SAMPLE_SUMMARY}},
+            {"queryKey": ["companyHire", "12345"], "state": {"data": "$c"}},
+        ]
+        flight = (
+            "0:" + json.dumps({"dehydrateState": {"queries": queries}}, ensure_ascii=False) + "\n"
+            + 'c:{"jobs":[]}\n'
+        )
+        html = f"<script>self.__next_f.push([1,{json.dumps(flight, ensure_ascii=False)}])</script>"
+        result = wanted_company_http(12345, http=_FakeHttp(html))
+        assert result.name == "테스트랩스(커넥팅)"
+
+    def test_escaped_dollar_string_is_unescaped(self):
+        # Flight prefixes a plain string that starts with "$" with one more "$".
+        info = dict(SAMPLE_INFO, description="$$100 투자 유치")
+        queries = [
+            {"queryKey": ["companyInfo", "12345"], "state": {"data": info}},
+            {"queryKey": ["companySummary", "abc123"], "state": {"data": SAMPLE_SUMMARY}},
+        ]
+        result = wanted_company_http(12345, http=_FakeHttp(_flight_html({"queries": queries})))
+        assert result.description == "$100 투자 유치"
+
+    def test_hoisted_description_reference_is_resolved(self):
+        # Long strings are hoisted into a separate text row and referenced as "$<id>".
+        description = "긴 회사 소개 문단입니다. " * 10
+        info = dict(SAMPLE_INFO, description="$2f")
+        queries = [
+            {"queryKey": ["companyInfo", "12345"], "state": {"data": info}},
+            {"queryKey": ["companySummary", "abc123"], "state": {"data": SAMPLE_SUMMARY}},
+        ]
+        html = _flight_html({"queries": queries}, text_rows={"2f": description})
+        result = wanted_company_http(12345, http=_FakeHttp(html))
+        assert result.description == description.strip()
 
     def test_empty_summary_produces_none_fields(self):
         html = _make_wanted_company_html(SAMPLE_INFO, {})
@@ -143,6 +253,12 @@ class TestWantedCompanyHttp:
         html = _make_wanted_company_html(SAMPLE_INFO, summary)
         info = wanted_company_http(12345, http=_FakeHttp(html))
         assert info.left_1y == 0
+
+    def test_null_location_and_address_produce_empty_location(self):
+        info = dict(SAMPLE_INFO, location=None, address=None)
+        html = _make_wanted_company_html(info, SAMPLE_SUMMARY)
+        result = wanted_company_http(12345, http=_FakeHttp(html))
+        assert result.location == ""
 
     def test_string_company_id_coerced(self):
         html = _make_wanted_company_html(SAMPLE_INFO, SAMPLE_SUMMARY)
@@ -220,28 +336,15 @@ class TestWantedCompanyMatches:
 
 
 class TestWantedSearchCompanyId:
-    def _make_search_html(self, results: list[dict]) -> str:
-        queries = [
-            {
-                "queryKey": ["searchCompany", "테스트"],
-                "state": {"data": {"data": results}},
-            }
-        ]
-        payload = {
-            "props": {
-                "pageProps": {
-                    "dehydrateState": {"queries": queries},
-                },
-            },
-        }
-        return f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(payload)}</script>'
+    def _make_search_html(self, results: list[dict]) -> "_FakeSearchApi":
+        return _FakeSearchApi({"total_count": len(results), "data": results})
 
     def test_exact_match_returns_id(self):
         html = self._make_search_html([
             {"id": 12345, "name": "테스트랩스", "industry_name": "IT", "location": "서울"},
         ])
         result = wanted_search_company_id(
-            "테스트랩스", verify_industry="IT", http=_FakeHttp(html)
+            "테스트랩스", verify_industry="IT", http=html
         )
         assert result == 12345
 
@@ -250,7 +353,7 @@ class TestWantedSearchCompanyId:
             {"id": 9999, "name": "다른회사", "industry_name": "IT", "location": "서울"},
         ])
         result = wanted_search_company_id(
-            "테스트랩스", verify_industry="IT", http=_FakeHttp(html)
+            "테스트랩스", verify_industry="IT", http=html
         )
         assert result is None
 
@@ -259,7 +362,7 @@ class TestWantedSearchCompanyId:
             {"id": 12345, "name": "테스트랩스", "industry_name": "금융", "location": "부산"},
         ])
         result = wanted_search_company_id(
-            "테스트랩스", verify_industry="IT", verify_location="서울", http=_FakeHttp(html)
+            "테스트랩스", verify_industry="IT", verify_location="서울", http=html
         )
         assert result is None
 
@@ -267,23 +370,23 @@ class TestWantedSearchCompanyId:
         html = self._make_search_html([
             {"id": 12345, "name": "테스트랩스"},
         ])
-        result = wanted_search_company_id("테스트랩스", http=_FakeHttp(html))
+        result = wanted_search_company_id("테스트랩스", http=html)
         assert result is None
 
     def test_http_failure_returns_none(self):
         class _FailHttp:
             def request_text(self, url, **kw):
-                raise OSError("network down")
+                raise AssertionError("company search must use the JSON API")
 
             def request_json(self, url, **kw):
-                raise NotImplementedError
+                raise OSError("network down")
 
-        result = wanted_search_company_id("테스트랩스", http=_FailHttp())
+        result = wanted_search_company_id("테스트랩스", verify_industry="IT", http=_FailHttp())
         assert result is None
 
     def test_empty_results_returns_none(self):
         html = self._make_search_html([])
-        result = wanted_search_company_id("테스트랩스", http=_FakeHttp(html))
+        result = wanted_search_company_id("테스트랩스", http=html)
         assert result is None
 
     def test_location_only_match_returns_id(self):
@@ -291,7 +394,7 @@ class TestWantedSearchCompanyId:
             {"id": 12345, "name": "테스트랩스", "location": "서울"},
         ])
         result = wanted_search_company_id(
-            "테스트랩스", verify_location="서울", http=_FakeHttp(html)
+            "테스트랩스", verify_location="서울", http=html
         )
         assert result == 12345
 
@@ -300,7 +403,7 @@ class TestWantedSearchCompanyId:
             {"id": 12345, "name": "테스트랩스", "industry_name": "금융", "location": "서울"},
         ])
         result = wanted_search_company_id(
-            "테스트랩스", verify_industry="IT", verify_location="서울", http=_FakeHttp(html)
+            "테스트랩스", verify_industry="IT", verify_location="서울", http=html
         )
         assert result == 12345
 
@@ -309,7 +412,7 @@ class TestWantedSearchCompanyId:
             {"id": 12345, "name": "테스트랩스", "industry_name": "금융"},
         ])
         result = wanted_search_company_id(
-            "테스트랩스", verify_industry="IT", http=_FakeHttp(html)
+            "테스트랩스", verify_industry="IT", http=html
         )
         assert result is None
 
@@ -318,7 +421,7 @@ class TestWantedSearchCompanyId:
             {"id": 12345, "name": "테스트랩스", "industry_name": "Retail"},
         ])
         result = wanted_search_company_id(
-            "테스트랩스", verify_industry="AI", http=_FakeHttp(html)
+            "테스트랩스", verify_industry="AI", http=html
         )
         assert result is None
 
@@ -327,7 +430,7 @@ class TestWantedSearchCompanyId:
             {"id": 12345, "name": "테스트랩스", "industryName": "IT"},
         ])
         result = wanted_search_company_id(
-            "테스트랩스", verify_industry="IT", http=_FakeHttp(html)
+            "테스트랩스", verify_industry="IT", http=html
         )
         assert result == 12345
 
@@ -337,7 +440,7 @@ class TestWantedSearchCompanyId:
             {"id": 12345, "name": "테스트랩스", "industry_name": "IT"},
         ])
         result = wanted_search_company_id(
-            "테스트랩스", verify_industry="IT", http=_FakeHttp(html)
+            "테스트랩스", verify_industry="IT", http=html
         )
         assert result == 12345
 
@@ -346,7 +449,7 @@ class TestWantedSearchCompanyId:
             {"id": 12345, "name": "테스트랩스", "location": "서울 강남구 언주로 540"},
         ])
         result = wanted_search_company_id(
-            "테스트랩스", verify_location="서울 강남구", http=_FakeHttp(html)
+            "테스트랩스", verify_location="서울 강남구", http=html
         )
         assert result == 12345
 
@@ -355,7 +458,7 @@ class TestWantedSearchCompanyId:
             {"id": 12345, "name": 1234, "industry_name": "IT"},
         ])
         result = wanted_search_company_id(
-            "테스트랩스", verify_industry="IT", http=_FakeHttp(html)
+            "테스트랩스", verify_industry="IT", http=html
         )
         assert result is None
 
@@ -364,54 +467,22 @@ class TestWantedSearchCompanyId:
             {"id": "abc", "name": "테스트랩스", "industry_name": "IT"},
         ])
         result = wanted_search_company_id(
-            "테스트랩스", verify_industry="IT", http=_FakeHttp(html)
+            "테스트랩스", verify_industry="IT", http=html
         )
         assert result is None
 
-    def test_query_key_none_skips_record(self):
-        payload = {
-            "props": {
-                "pageProps": {
-                    "dehydrateState": {
-                        "queries": [
-                            {"queryKey": None, "state": {"data": {"data": []}}},
-                            {
-                                "queryKey": ["searchCompany", "테스트"],
-                                "state": {"data": {"data": [{"id": 12345, "name": "테스트랩스", "industry_name": "IT"}]}},
-                            },
-                        ]
-                    }
-                }
-            }
-        }
-        html = f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(payload)}</script>'
-        assert wanted_search_company_id("테스트랩스", verify_industry="IT", http=_FakeHttp(html)) == 12345
+    def test_non_list_data_returns_none(self):
+        api = _FakeSearchApi({"data": {"id": 12345, "name": "테스트랩스"}})
+        assert wanted_search_company_id("테스트랩스", verify_industry="IT", http=api) is None
 
-    def test_state_none_skips_record(self):
-        payload = {
-            "props": {
-                "pageProps": {
-                    "dehydrateState": {
-                        "queries": [
-                            {"queryKey": ["searchCompany", "테스트"], "state": None},
-                            {
-                                "queryKey": ["searchCompany", "테스트"],
-                                "state": {"data": {"data": [{"id": 12345, "name": "테스트랩스", "industry_name": "IT"}]}},
-                            },
-                        ]
-                    }
-                }
-            }
-        }
-        html = f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(payload)}</script>'
-        assert wanted_search_company_id("테스트랩스", verify_industry="IT", http=_FakeHttp(html)) == 12345
+    def test_non_object_payload_returns_none(self):
+        api = _FakeSearchApi([{"id": 12345, "name": "테스트랩스", "industry_name": "IT"}])
+        assert wanted_search_company_id("테스트랩스", verify_industry="IT", http=api) is None
 
-    def test_malformed_nested_containers_return_none(self):
-        payload = {
-            "props": {"pageProps": {"dehydrateState": {"queries": [{"queryKey": ["searchCompany"], "state": {"data": []}}]}}}
-        }
-        html = f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(payload)}</script>'
-        assert wanted_search_company_id("테스트랩스", verify_industry="IT", http=_FakeHttp(html)) is None
+    def test_queries_the_company_search_api(self):
+        api = self._make_search_html([{"id": 12345, "name": "테스트랩스", "industry_name": "IT"}])
+        wanted_search_company_id("테스트랩스", verify_industry="IT", http=api)
+        assert api.urls == [f"{WANTED_BASE_URL}/api/chaos/search/v1/company?query={quote('테스트랩스')}"]
 
     def test_continues_after_malformed_result_row(self):
         html = self._make_search_html([
@@ -419,6 +490,6 @@ class TestWantedSearchCompanyId:
             {"id": 12345, "name": "테스트랩스", "industry_name": "IT"},
         ])
         result = wanted_search_company_id(
-            "테스트랩스", verify_industry="IT", http=_FakeHttp(html)
+            "테스트랩스", verify_industry="IT", http=html
         )
         assert result == 12345

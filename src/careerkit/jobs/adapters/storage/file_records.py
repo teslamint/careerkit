@@ -105,8 +105,10 @@ class JDRecordRepository:
         """Yield canonical record keys without loading Markdown content."""
         if not self.root.exists():
             return
-        for platform_dir in sorted(p for p in self.root.iterdir() if p.is_dir()):
-            for job_dir in sorted(p for p in platform_dir.iterdir() if p.is_dir()):
+        # Skip dot-directories: other tools drop state folders (e.g. ".omc")
+        # into the store, and a dot-name is never a valid platform or job id.
+        for platform_dir in sorted(p for p in self.root.iterdir() if p.is_dir() and not p.name.startswith(".")):
+            for job_dir in sorted(p for p in platform_dir.iterdir() if p.is_dir() and not p.name.startswith(".")):
                 yield JobKey(platform_dir.name, job_dir.name)
 
     def list(self) -> list[StoredJobRecord]:

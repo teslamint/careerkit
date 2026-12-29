@@ -125,6 +125,17 @@ def test_same_numeric_id_is_isolated_per_platform(tmp_path: Path) -> None:
     assert repo.get(JobKey("remember", "42")).jd_markdown == "remember jd"
 
 
+def test_listing_ignores_hidden_directories_left_by_other_tools(tmp_path: Path) -> None:
+    repo = JDRecordRepository(tmp_path)
+    repo.create(_record(platform="wanted", job_id="42"), jd_markdown="wanted jd")
+    (tmp_path / "wanted" / ".cache" / "state").mkdir(parents=True)
+    (tmp_path / ".tool").mkdir()
+
+    assert list(repo.iter_keys()) == [JobKey("wanted", "42")]
+    assert [item.record.key for item in repo.list()] == [JobKey("wanted", "42")]
+    assert [item.record.key for item in repo.list_metadata()] == [JobKey("wanted", "42")]
+
+
 def test_traversal_rejection_happens_before_any_write(tmp_path: Path) -> None:
     repo = JDRecordRepository(tmp_path)
 

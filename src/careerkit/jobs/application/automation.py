@@ -691,19 +691,26 @@ class JobsExtractionStage:
     def _extract_wanted(
         self, url: str, job_id: str
     ) -> tuple[str, str, str, CompanyEnrichmentContext]:
-        html = self.http_client.request_text(f"{WANTED_BASE_URL}/wd/{job_id}")
-        data = _extract_next_data(html)
+        # The posting page moved to the App Router and no longer embeds
+        # __NEXT_DATA__; the details API carries the same fields.
+        data = self.http_client.request_json(
+            f"{WANTED_BASE_URL}/api/chaos/jobs/v4/{job_id}/details",
+            headers={"Accept": "application/json"},
+        )
         try:
-            job = data["props"]["pageProps"]["initialData"]
+            job = data["data"]["job"]
+            detail = job["detail"]
         except (KeyError, TypeError) as exc:
             raise ValueError(f"invalid Wanted payload for {url}") from exc
-        position = _normalize_text(job.get("position", "")) or f"wanted-{job_id}"
+        if not isinstance(job, dict) or not isinstance(detail, dict):
+            raise ValueError(f"invalid Wanted payload for {url}")
+        position = _normalize_text(detail.get("position") or job.get("name") or "") or f"wanted-{job_id}"
         company_info = job.get("company") or {}
-        company = _normalize_text(company_info.get("company_name", "")) or "unknown-company"
+        company = _normalize_text(company_info.get("name", "")) or "unknown-company"
         address = job.get("address") or {}
         location = _normalize_text(address.get("full_location", ""))
-        introduction = str(job.get("intro", "") or "")
-        main_duties = str(job.get("main_tasks", "") or "")
+        introduction = str(detail.get("intro", "") or "")
+        main_duties = str(detail.get("main_tasks", "") or "")
         return (
             company,
             position,
@@ -715,16 +722,16 @@ class JobsExtractionStage:
                 url=url,
                 introduction=introduction,
                 main_duties=main_duties,
-                requirements=str(job.get("requirements", "") or ""),
-                preferred=str(job.get("preferred_points", "") or ""),
-                benefits=str(job.get("benefits", "") or ""),
+                requirements=str(detail.get("requirements", "") or ""),
+                preferred=str(detail.get("preferred_points", "") or ""),
+                benefits=str(detail.get("benefits", "") or ""),
                 source="Wanted",
             ),
             CompanyEnrichmentContext(
                 platform="wanted",
                 item_id=f"wanted:{job_id}",
                 company_name=company,
-                company_id=str(company_info["company_id"]) if company_info.get("company_id") is not None else None,
+                company_id=str(company_info["id"]) if company_info.get("id") is not None else None,
                 source_url=url,
                 facts={},
                 fact_sources={},
@@ -1694,9 +1701,8 @@ def _merge_saramin_intro(items: Sequence[str]) -> str:
 
 
 def _format_wanted_experience(job: dict[str, Any]) -> str:
-    career = job.get("career") or {}
-    min_exp = career.get("annual_from")
-    max_exp = career.get("annual_to")
+    min_exp = job.get("annual_from")
+    max_exp = job.get("annual_to")
     if min_exp == 0 and max_exp == 0:
         return "신입"
     if min_exp and max_exp:

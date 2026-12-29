@@ -38,22 +38,96 @@ class WantedCompanyInfo:
     homepage: str
 
 
-def _extract_wanted_next_data(html: str) -> dict[str, Any]:
-    match = re.search(r'<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)</script>', html)
-    if not match:
-        raise ValueError("missing __NEXT_DATA__ payload")
-    return json.loads(match.group(1))
+_FLIGHT_PUSH_RE = re.compile(rb'self\.__next_f\.push\(\[1,"((?:[^"\\]|\\.)*)"\]\)')
+# Hint rows such as ``:HL[...]`` carry no id, so the id may be empty.
+_FLIGHT_ROW_HEAD_RE = re.compile(rb"([0-9a-f]*):(T([0-9a-f]+),)?")
+_FLIGHT_REF_RE = re.compile(r"\$([0-9a-f]+)")
+_DEHYDRATE_STATE_KEY_RE = re.compile(r'"dehydrateState"\s*:\s*')
+
+
+def _wanted_flight_payload(html: str) -> bytes:
+    """Join the App Router flight chunks the company page streams inline, as UTF-8."""
+    chunks = _FLIGHT_PUSH_RE.findall(html.encode("utf-8"))
+    if not chunks:
+        raise ValueError("missing Wanted flight payload")
+    return "".join(json.loads(b'"' + chunk + b'"') for chunk in chunks).encode("utf-8")
+
+
+def _wanted_flight_rows(flight: bytes) -> tuple[list[str], dict[str, str], set[str]]:
+    """Split the stream into model rows and hoisted text rows, in stream order.
+
+    A model row is ``<id>:<json>\\n``. A text row is ``<id>:T<hex byte length>,<text>``
+    with no terminator, so the next row starts right after the declared byte count.
+    Returns the model row bodies, the text rows by id, and the model row ids.
+    """
+    models: list[str] = []
+    texts: dict[str, str] = {}
+    model_ids: set[str] = set()
+    pos = 0
+    while pos < len(flight):
+        head = _FLIGHT_ROW_HEAD_RE.match(flight, pos)
+        if head is None:
+            raise ValueError("invalid Wanted flight row")
+        if head.group(2) is not None:
+            end = head.end() + int(head.group(3), 16)
+            if end > len(flight):
+                raise ValueError("truncated Wanted flight text row")
+            texts[head.group(1).decode("ascii")] = flight[head.end():end].decode("utf-8")
+        else:
+            newline = flight.find(b"\n", head.end())
+            if newline < 0:
+                # Every model row ends with a newline; a missing one means the
+                # stream was cut, possibly inside a text row header.
+                raise ValueError("truncated Wanted flight model row")
+            end = newline + 1
+            models.append(flight[head.end():end].decode("utf-8"))
+            if head.group(1):
+                model_ids.add(head.group(1).decode("ascii"))
+        pos = end
+    return models, texts, model_ids
+
+
+def _resolve_flight_value(value: Any, texts: dict[str, str], model_ids: set[str]) -> Any:
+    if isinstance(value, dict):
+        return {key: _resolve_flight_value(item, texts, model_ids) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_resolve_flight_value(item, texts, model_ids) for item in value]
+    if isinstance(value, str) and value.startswith("$"):
+        if value.startswith("$$"):
+            return value[1:]
+        ref = _FLIGHT_REF_RE.fullmatch(value)
+        if ref is not None:
+            if ref.group(1) in texts:
+                return texts[ref.group(1)]
+            # A reference to an outlined model row is left as is: no field read
+            # here holds one. Only an id absent from the whole stream is broken.
+            if ref.group(1) not in model_ids:
+                raise ValueError("unresolved Wanted flight reference")
+    return value
+
+
+def _extract_wanted_dehydrate_state(html: str) -> dict[str, Any]:
+    models, texts, model_ids = _wanted_flight_rows(_wanted_flight_payload(html))
+    for model in models:
+        key = _DEHYDRATE_STATE_KEY_RE.search(model)
+        if key is None:
+            continue
+        try:
+            state, _ = json.JSONDecoder().raw_decode(model, key.end())
+        except json.JSONDecodeError as exc:
+            raise ValueError("invalid Wanted dehydrateState payload") from exc
+        if not isinstance(state, dict):
+            raise ValueError("invalid Wanted dehydrateState payload")
+        return _resolve_flight_value(state, texts, model_ids)
+    raise ValueError("missing Wanted dehydrateState payload")
 
 
 def _find_wanted_company_queries(
-    data: dict[str, Any],
+    state: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    queries = (
-        data.get("props", {})
-        .get("pageProps", {})
-        .get("dehydrateState", {})
-        .get("queries", [])
-    )
+    queries = state.get("queries", [])
+    if not isinstance(queries, list):
+        queries = []
     info: dict[str, Any] = {}
     summary: dict[str, Any] = {}
     for q in queries:
@@ -79,8 +153,7 @@ def wanted_company_http(
     client = http or UrllibHttpClient()
     url = f"{WANTED_BASE_URL}/company/{company_id}"
     html = client.request_text(url)
-    data = _extract_wanted_next_data(html)
-    info, summary = _find_wanted_company_queries(data)
+    info, summary = _find_wanted_company_queries(_extract_wanted_dehydrate_state(html))
 
     detail = summary.get("detail") or {}
     salary_data = summary.get("salary") or {}
@@ -94,7 +167,7 @@ def wanted_company_http(
     address = info.get("address") or {}
     full_location = address.get("full_location", "") if isinstance(address, dict) else ""
     if not full_location:
-        full_location = info.get("location", "")
+        full_location = info.get("location") or ""
 
     salary_raw = salary_data.get("salary") if salary_data.get("salary") is not None else detail.get("salary")
     sales_raw = sales_data.get("total") if sales_data.get("total") is not None else detail.get("totalSales")
@@ -128,64 +201,41 @@ def wanted_search_company_id(
 ) -> int | None:
     from urllib.parse import quote
     client = http or UrllibHttpClient()
-    url = f"{WANTED_BASE_URL}/search?query={quote(company_name)}&tab=company"
+    # The search page no longer server-renders company results; the
+    # search API returns the same company items.
+    url = f"{WANTED_BASE_URL}/api/chaos/search/v1/company?query={quote(company_name)}"
     try:
-        html = client.request_text(url)
+        payload = client.request_json(url, headers=WANTED_HEADERS)
     except (OSError, RuntimeError, ValueError):
         return None
-    try:
-        data = _extract_wanted_next_data(html)
-    except ValueError:
+    if not isinstance(payload, dict):
         return None
-
-    companies = (
-        data.get("props", {})
-        .get("pageProps", {})
-        .get("dehydrateState", {})
-        .get("queries", [])
-    )
-    if not isinstance(companies, (list, tuple)):
+    results = payload.get("data", [])
+    if not isinstance(results, list):
         return None
-    for q in companies:
-        if not isinstance(q, dict):
+    for item in results:
+        if not isinstance(item, dict):
             continue
-        qk = q.get("queryKey", [])
-        if not isinstance(qk, (list, tuple)):
+        raw_name = item.get("name")
+        if not isinstance(raw_name, str):
             continue
-        if not any("company" in str(k).lower() for k in qk):
+        name = raw_name.strip()
+        if not name:
             continue
-        state = q.get("state")
-        if not isinstance(state, dict):
+        if _normalize_for_match(name) != _normalize_for_match(company_name):
             continue
-        state_data = state.get("data")
-        if not isinstance(state_data, dict):
+        cid = item.get("id")
+        if cid is None:
             continue
-        results = state_data.get("data", [])
-        if not isinstance(results, list):
+        if not _verify_corroboration(item, verify_industry, verify_location):
             continue
-        for item in results:
-            if not isinstance(item, dict):
-                continue
-            raw_name = item.get("name")
-            if not isinstance(raw_name, str):
-                continue
-            name = raw_name.strip()
-            if not name:
-                continue
-            if _normalize_for_match(name) != _normalize_for_match(company_name):
-                continue
-            cid = item.get("id")
-            if cid is None:
-                continue
-            if not _verify_corroboration(item, verify_industry, verify_location):
-                continue
-            try:
-                company_id = int(cid)
-            except (TypeError, ValueError):
-                continue
-            if company_id <= 0:
-                continue
-            return company_id
+        try:
+            company_id = int(cid)
+        except (TypeError, ValueError):
+            continue
+        if company_id <= 0:
+            continue
+        return company_id
     return None
 
 

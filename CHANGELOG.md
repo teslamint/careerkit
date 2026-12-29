@@ -33,6 +33,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - A `num_ctx` field in `LOCAL_LLM_REQUEST_OPTIONS` no longer reaches the prompt-size warning: a string value raised `TypeError` after a successful response and lost it, and an integer value warned against a server-side window this code cannot know (#64).
 - An ordinary `career-jobs run auto` run keeps pending URLs an earlier run left behind instead of overwriting them with its own batch; a URL leaves the list only when this batch finished it (#71).
 - Saramin extraction keeps the 근무형태, 급여, and 근무일수 detail fields in 포지션 소개 when the posting body has its own introduction; before, those fields were dropped and screening could not see a stated salary (#73).
+- Wanted extraction works again after Wanted moved its pages to the App Router: postings come from the details API, company profiles from the page's streamed `dehydrateState` (with hoisted long text resolved), and company search from the search API (#77).
+- Listing records skips dot-directories that other tools leave inside the record store, instead of failing the whole listing on an invalid id (#77).
 - Saramin's 급여 detail field no longer carries the site's legal minimum-wage tooltip after the offered amount, so the notice is not stored as part of the salary (#74).
 - The Saramin tooltip cut applies only to the 급여 field's own tooltip, so text after a tooltip in any other detail field is kept (#75).
 - `summary rebuild` no longer fails on a legacy `migration_source` path that holds an embedded NUL character (#71).
