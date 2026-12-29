@@ -896,6 +896,10 @@ class JobsExtractionStage:
         # Work conditions come from the detail fields and stay even when the
         # body has its own introduction; screening reads salary from here.
         parts = [f"{key}: {fields[key]}" for key in ("근무형태", "급여", "근무일수") if key in fields]
+        # Condition rows a detail cell carried under a joined condition heading.
+        detail_introduction = _merge_saramin_intro(detail_sections.introduction)
+        if detail_introduction:
+            parts.append(detail_introduction)
         body_introduction = _merge_saramin_intro(body_sections.introduction)
         if body_introduction:
             parts.append(body_introduction)

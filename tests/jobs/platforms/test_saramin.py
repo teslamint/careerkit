@@ -982,6 +982,108 @@ class TestSaraminSectionExtraction:
         assert sections.requirements == ("- Python 경험",)
         assert sections.preferred == ()
 
+    @pytest.mark.parametrize(
+        "heading",
+        [
+            "🏠 근무조건 및 근무환경",
+            "근무조건 및 환경",
+            "전형절차 및 제출서류",
+            "전형절차 및 접수방법",
+            "🚀 채용절차 및 접수방법",
+            "접수기간 및 방법",
+            "📋 필수 제출서류",
+            "🛎️ 유의사항",
+            "기타 유의사항",
+        ],
+    )
+    def test_extract_jd_sections_stops_requirements_at_compound_condition_headings(
+        self, heading: str
+    ) -> None:
+        # Saramin's template joins these into one heading; the lines under them
+        # are conditions or application steps, not requirements.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<div>📋 주요업무</div><div>• API 개발</div>"
+                "<div>📋 자격요건</div><div>• Python 경험</div>"
+                f"<div>{heading}</div><div>• 근무형태</div><div>계약직</div>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.main_duties == ("- API 개발",)
+        assert sections.requirements == ("- Python 경험",)
+
+    def test_extract_jd_sections_keeps_condition_rows_in_introduction(self) -> None:
+        # Employment type and pay under a joined condition heading leave the
+        # requirements but must stay in the JD, where screening reads them.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<div>📋 자격요건</div><div>• Python 경험</div>"
+                "<div>🏠 근무조건 및 근무환경</div><div>• 근무형태</div><div>프리랜서(계약직)</div>"
+                "<div>• 급여</div><div>연봉 5,000만원</div>"
+                "<div>🚀 채용절차 및 접수방법</div><div>- 서류전형</div>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.requirements == ("- Python 경험",)
+        assert "프리랜서(계약직)" in sections.introduction
+        assert "연봉 5,000만원" in sections.introduction
+        assert "- 서류전형" not in sections.introduction
+
+    def test_extract_jd_sections_keeps_requirements_when_a_boundary_empties_a_section(self) -> None:
+        # The line parser finds the plain-text 자격요건 heading that the heading
+        # parser misses. A boundary emptying 우대사항 must not hand the body back
+        # to the heading parser, which would file 자격요건 under 담당업무.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<h2>담당업무</h2><p>API 개발</p>"
+                "<p>자격요건</p><p>Python 경험</p>"
+                "<h2>우대사항</h2>"
+                "<p>근무조건 및 환경</p><p>계약직</p>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.main_duties == ("- API 개발",)
+        assert sections.requirements == ("- Python 경험",)
+        assert sections.preferred == ()
+
+    def test_extract_jd_sections_stops_eligibility_table_at_condition_heading(self) -> None:
+        # The template's 지원자격 table (학력/성별/연령) is followed by a
+        # 근무조건 및 근무환경 table whose rows must not become requirements.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<h2>모집부문 및 자격요건</h2>"
+                "<p>주요업무</p><p>- API 개발</p>"
+                "<p>자격요건</p><p>- Python 경험</p>"
+                "<p>우대사항</p><p>- AWS 경험</p>"
+                "<h2>지원자격</h2><table><tr><td><b>학력</b></td><td>대졸 이상</td></tr></table>"
+                "<h2>근무조건 및 근무환경</h2>"
+                "<table><tr><td><b>근무형태</b></td><td>계약직</td></tr>"
+                "<tr><td><b>급여</b></td><td>면접후 결정</td></tr></table>"
+                "<h2>전형절차 및 제출서류</h2><p>서류전형</p>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+        requirements = sections.requirements
+
+        assert "- 계약직" not in requirements
+        assert "- 면접후 결정" not in requirements
+        assert "- 서류전형" not in requirements
+        assert "- Python 경험" in requirements
+        # Known limit: the 지원자격 table rows stay under 자격 요건.
+        assert "- 학력 대졸 이상" in requirements
+        assert "근무형태 계약직" in sections.introduction
+
     def test_extract_jd_sections_reads_plain_text_sections_inside_generic_headings(self) -> None:
         html = _detail_html(
             job_id="123",
@@ -1028,6 +1130,38 @@ class TestSaraminSectionExtraction:
         sections = extract_jd_sections(html, "123")
 
         assert sections.requirements == ("- Python 경험", "- AWS 경험")
+
+    def test_extract_detail_sections_keeps_condition_rows_in_introduction(self) -> None:
+        # A detail cell can carry pay under a joined condition heading; the row
+        # must reach 포지션 소개 rather than vanish with the boundary.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body("<p>ignored</p>"),
+            detail_pairs=(("자격요건", "Python 경험<br>근무조건 및 환경<br>급여: 연봉 5,000만원"),),
+        )
+
+        sections = extract_detail_sections(html)
+
+        assert sections.requirements == ("- Python 경험",)
+        assert sections.introduction == ("급여: 연봉 5,000만원",)
+
+    def test_extract_jd_sections_splits_adjacent_headings_into_separate_lines(self) -> None:
+        # Two adjacent <h2> headings must not merge into one line, or the line
+        # parser misses the condition heading and keeps its rows as requirements.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<h2>담당업무</h2><p>API 개발</p><p>자격요건</p><p>Python 경험</p>"
+                "<h2>우대사항</h2><h2>근무조건 및 환경</h2><p>연봉 5,000만원</p>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.main_duties == ("- API 개발",)
+        assert sections.requirements == ("- Python 경험",)
+        assert sections.preferred == ()
+        assert sections.introduction == ("연봉 5,000만원",)
 
     def test_extract_detail_sections_drops_marker_only_rows(self) -> None:
         html = _detail_html(

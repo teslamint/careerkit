@@ -73,9 +73,24 @@ _SECTION_ALIASES = {
     "우대요건": "preferred",
     "선호역량/경험": "preferred",
 }
+# Saramin's posting template joins these into one heading, so the plain
+# boundary names never match and the rows below them read as requirements.
+# Their content (employment type, hours, pay) still matters to screening, so the
+# line parser files it under 포지션 소개 instead of dropping it. Bare "제출서류",
+# "접수방법", "급여조건" and "처우" are left out: some postings resume their
+# requirement list after them without a new heading.
+_CONDITION_HEADINGS = frozenset({"근무조건및근무환경", "근무조건및환경"})
 _SECTION_BOUNDARIES = {
     "근무조건",
     "근무환경",
+    *_CONDITION_HEADINGS,
+    "전형절차및제출서류",
+    "전형절차및접수방법",
+    "채용절차및접수방법",
+    "접수기간및방법",
+    "필수제출서류",
+    "유의사항",
+    "기타유의사항",
     "복리후생",
     "혜택",
     "혜택및복지",
@@ -117,8 +132,8 @@ def _fragment_lines(fragment: str) -> list[str]:
     normalized = fragment
     normalized = re.sub(r"<br\s*/?>", "\n", normalized, flags=re.IGNORECASE)
     normalized = re.sub(r"<(?:li)[^>]*>", "\n- ", normalized, flags=re.IGNORECASE)
-    normalized = re.sub(r"</(?:li|p|div|ul|ol|table|tr|section)>", "\n", normalized, flags=re.IGNORECASE)
-    normalized = re.sub(r"<(?:p|div|ul|ol|table|tr|section)[^>]*>", "\n", normalized, flags=re.IGNORECASE)
+    normalized = re.sub(r"</(?:li|p|div|ul|ol|table|tr|section|h[1-6])>", "\n", normalized, flags=re.IGNORECASE)
+    normalized = re.sub(r"<(?:p|div|ul|ol|table|tr|section|h[1-6])[^>]*>", "\n", normalized, flags=re.IGNORECASE)
     normalized = re.sub(r"<[^>]+>", " ", normalized)
     normalized = html_lib.unescape(normalized)
     lines: list[str] = []
@@ -181,6 +196,9 @@ def _sections_from_body_lines(body_html: str) -> SaraminJDSections:
             active_section = _SECTION_ALIASES[heading]
             saw_section = True
             continue
+        if heading in _CONDITION_HEADINGS and saw_section:
+            active_section = "introduction"
+            continue
         if heading in _SECTION_BOUNDARIES:
             active_section = None
             continue
@@ -190,13 +208,21 @@ def _sections_from_body_lines(body_html: str) -> SaraminJDSections:
                 sections["introduction"].append(item)
             continue
         if item:
-            sections[active_section].append(f"- {item}")
+            sections[active_section].append(item if active_section == "introduction" else f"- {item}")
     return SaraminJDSections(
         introduction=tuple(sections["introduction"]) if saw_section else (),
         main_duties=tuple(sections["main_duties"]),
         requirements=tuple(sections["requirements"]),
         preferred=tuple(sections["preferred"]),
     )
+
+
+def _line_section_targets(body_html: str) -> set[str]:
+    return {
+        _SECTION_ALIASES[heading]
+        for heading in map(_normalize_saramin_heading, _fragment_lines(body_html))
+        if heading in _SECTION_ALIASES
+    }
 
 
 def _sections_from_body_html(body_html: str) -> SaraminJDSections:
@@ -232,15 +258,16 @@ def _sections_from_body_html(body_html: str) -> SaraminJDSections:
         preferred=tuple(sections["preferred"]),
     )
     line_sections = _sections_from_body_lines(body_html)
-    line_section_count = sum(
-        bool(section)
-        for section in (line_sections.main_duties, line_sections.requirements, line_sections.preferred)
-    )
-    structured_section_count = sum(
-        bool(section)
-        for section in (structured_sections.main_duties, structured_sections.requirements, structured_sections.preferred)
-    )
-    return line_sections if line_section_count > structured_section_count else structured_sections
+    # Choose by the section headings each parser recognised, not by which
+    # sections ended up non-empty: a boundary that empties a section must not
+    # hand the body to the parser that missed a heading.
+    line_targets = _line_section_targets(body_html)
+    structured_targets = {
+        _SECTION_ALIASES[heading]
+        for heading in (_normalize_saramin_heading(match.group(2)) for match in matches)
+        if heading in _SECTION_ALIASES
+    }
+    return line_sections if len(line_targets) > len(structured_targets) else structured_sections
 
 
 def extract_jd_sections(html: str, job_id: str) -> SaraminJDSections:
@@ -316,7 +343,9 @@ def _append_detail_value(sections: dict[str, list[str]], target: str, value: str
     collected: list[str] = []
 
     def flush() -> None:
-        if current:
+        if current == "introduction":
+            _append_section(sections, current, list(collected))
+        elif current:
             _append_section(sections, current, [f"- {item}" for item in collected])
         collected.clear()
 
@@ -327,6 +356,10 @@ def _append_detail_value(sections: dict[str, list[str]], target: str, value: str
         if heading in _SECTION_ALIASES:
             flush()
             current = _SECTION_ALIASES[heading]
+            continue
+        if heading in _CONDITION_HEADINGS:
+            flush()
+            current = "introduction"
             continue
         if heading in _SECTION_BOUNDARIES:
             flush()
