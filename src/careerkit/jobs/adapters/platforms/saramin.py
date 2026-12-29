@@ -73,16 +73,17 @@ _SECTION_ALIASES = {
     "우대요건": "preferred",
     "선호역량/경험": "preferred",
 }
+# Saramin's posting template joins these into one heading, so the plain
+# boundary names never match and the rows below them read as requirements.
+# Their content (employment type, hours, pay) still matters to screening, so the
+# line parser files it under 포지션 소개 instead of dropping it. Bare "제출서류",
+# "접수방법", "급여조건" and "처우" are left out: some postings resume their
+# requirement list after them without a new heading.
+_CONDITION_HEADINGS = frozenset({"근무조건및근무환경", "근무조건및환경"})
 _SECTION_BOUNDARIES = {
     "근무조건",
     "근무환경",
-    # Saramin's posting template joins these into one heading, so the plain
-    # names above never match and the rows below them read as requirements.
-    # Bare "제출서류", "접수방법" and "급여조건" are left out: some postings
-    # resume their requirement list after them without a new heading.
-    "근무조건및근무환경",
-    "근무조건및환경",
-    "처우",
+    *_CONDITION_HEADINGS,
     "전형절차및제출서류",
     "전형절차및접수방법",
     "채용절차및접수방법",
@@ -195,6 +196,9 @@ def _sections_from_body_lines(body_html: str) -> SaraminJDSections:
             active_section = _SECTION_ALIASES[heading]
             saw_section = True
             continue
+        if heading in _CONDITION_HEADINGS and saw_section:
+            active_section = "introduction"
+            continue
         if heading in _SECTION_BOUNDARIES:
             active_section = None
             continue
@@ -204,7 +208,7 @@ def _sections_from_body_lines(body_html: str) -> SaraminJDSections:
                 sections["introduction"].append(item)
             continue
         if item:
-            sections[active_section].append(f"- {item}")
+            sections[active_section].append(item if active_section == "introduction" else f"- {item}")
     return SaraminJDSections(
         introduction=tuple(sections["introduction"]) if saw_section else (),
         main_duties=tuple(sections["main_duties"]),

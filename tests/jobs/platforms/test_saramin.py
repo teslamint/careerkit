@@ -987,7 +987,6 @@ class TestSaraminSectionExtraction:
         [
             "🏠 근무조건 및 근무환경",
             "근무조건 및 환경",
-            "[처우]",
             "전형절차 및 제출서류",
             "전형절차 및 접수방법",
             "🚀 채용절차 및 접수방법",
@@ -1015,6 +1014,26 @@ class TestSaraminSectionExtraction:
 
         assert sections.main_duties == ("- API 개발",)
         assert sections.requirements == ("- Python 경험",)
+
+    def test_extract_jd_sections_keeps_condition_rows_in_introduction(self) -> None:
+        # Employment type and pay under a joined condition heading leave the
+        # requirements but must stay in the JD, where screening reads them.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<div>📋 자격요건</div><div>• Python 경험</div>"
+                "<div>🏠 근무조건 및 근무환경</div><div>• 근무형태</div><div>프리랜서(계약직)</div>"
+                "<div>• 급여</div><div>연봉 5,000만원</div>"
+                "<div>🚀 채용절차 및 접수방법</div><div>- 서류전형</div>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.requirements == ("- Python 경험",)
+        assert "프리랜서(계약직)" in sections.introduction
+        assert "연봉 5,000만원" in sections.introduction
+        assert "- 서류전형" not in sections.introduction
 
     def test_extract_jd_sections_keeps_requirements_when_a_boundary_empties_a_section(self) -> None:
         # The line parser finds the plain-text 자격요건 heading that the heading
@@ -1054,12 +1073,16 @@ class TestSaraminSectionExtraction:
             ),
         )
 
-        requirements = extract_jd_sections(html, "123").requirements
+        sections = extract_jd_sections(html, "123")
+        requirements = sections.requirements
 
         assert "- 계약직" not in requirements
         assert "- 면접후 결정" not in requirements
         assert "- 서류전형" not in requirements
         assert "- Python 경험" in requirements
+        # Known limit: the 지원자격 table rows stay under 자격 요건.
+        assert "- 학력 대졸 이상" in requirements
+        assert "근무형태 계약직" in sections.introduction
 
     def test_extract_jd_sections_reads_plain_text_sections_inside_generic_headings(self) -> None:
         html = _detail_html(
