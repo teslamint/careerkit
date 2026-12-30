@@ -216,7 +216,7 @@ def _table_row_labels(body_html: str) -> frozenset[str]:
     return frozenset(
         label
         for label in (_normalize_saramin_heading(match.group(1)) for match in _TABLE_ROW_LABEL_RE.finditer(body_html))
-        if _is_condition_row_label(label)
+        if label
     )
 
 
@@ -229,25 +229,37 @@ def _sections_from_body_lines(body_html: str) -> SaraminJDSections:
     }
     row_labels = _table_row_labels(body_html)
     active_section: str | None = None
+    # The section a condition row interrupted. The next table row that is not a
+    # condition returns to it, so a condition row moves only its own row.
+    resume_section: str | None = None
     saw_section = False
     for line in _fragment_lines(body_html):
         heading = _normalize_saramin_heading(line)
         if heading in _SECTION_ALIASES:
             active_section = _SECTION_ALIASES[heading]
+            resume_section = None
             saw_section = True
             continue
         if heading in _CONDITION_HEADINGS and saw_section:
             active_section = "introduction"
+            resume_section = None
             continue
         if heading in row_labels and heading not in _SECTION_BOUNDARIES and saw_section:
-            # A table row labelled with a working condition or the process ends
-            # the open section. Its rows are kept in 포지션 소개, label included,
-            # for screening to read.
-            active_section = "introduction"
-            sections["introduction"].append(_strip_source_bullet(line))
-            continue
+            if _is_condition_row_label(heading):
+                # A table row labelled with a working condition or the process
+                # leaves the open section. Its rows are kept in 포지션 소개, label
+                # included, for screening to read.
+                if resume_section is None:
+                    resume_section = active_section
+                active_section = "introduction"
+                sections["introduction"].append(_strip_source_bullet(line))
+                continue
+            if resume_section is not None:
+                active_section = resume_section
+                resume_section = None
         if heading in _SECTION_BOUNDARIES:
             active_section = None
+            resume_section = None
             continue
         item = _strip_source_bullet(line)
         if active_section is None:

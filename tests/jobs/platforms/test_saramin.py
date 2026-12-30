@@ -1138,6 +1138,29 @@ class TestSaraminSectionExtraction:
 
         assert sections.requirements == ("- Python 경험", "- 필수 경험과 역량", "- Docker 경험")
 
+    def test_extract_jd_sections_resumes_the_section_after_a_condition_table_row(self) -> None:
+        # A condition row between two requirement rows moves only its own row to
+        # 포지션 소개. The next non-condition row returns to the section above.
+        def row(label: str, content: str) -> str:
+            return f'<tr><td class="lbl">{label}</td><td class="cnt">{content}</td></tr>'
+
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<h2>포지션 및 자격요건</h2><table><tbody>"
+                + row("지원 자격", "<p>Python 경험</p>")
+                + row("급여", "<p>면접 후 결정</p>")
+                + row("필수 경험과 역량", "<p>Docker 경험</p>")
+                + "</tbody></table>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.requirements == ("- Python 경험", "- 필수 경험과 역량", "- Docker 경험")
+        assert "급여" in sections.introduction
+        assert "면접 후 결정" in sections.introduction
+
     def test_extract_jd_sections_keeps_label_cells_sharing_a_line_with_their_value(self) -> None:
         # A label cell followed by an inline value forms one line, not a label
         # line. That line stays in the open section, unchanged.
