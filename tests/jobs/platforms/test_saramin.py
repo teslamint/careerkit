@@ -1209,6 +1209,53 @@ class TestSaraminSectionExtraction:
         assert "온라인 접수" not in sections.introduction
         assert "접수방법" not in sections.introduction
 
+    def test_extract_jd_sections_reads_a_condition_row_with_a_nested_table_as_before(self) -> None:
+        # A row whose value holds its own table cannot be bounded by the first
+        # row end. It is not moved, so no part of it is split off: the result
+        # matches the parser before condition rows were handled.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<h2>모집부문 및 자격요건</h2>"
+                "<p>주요업무</p><p>- API 개발</p>"
+                "<p>자격요건</p><p>- Python 경험</p>"
+                "<table><tr><td>급여</td><td><p>면접 후 결정</p>"
+                "<table><tr><td>기본급</td><td>협의</td></tr></table>"
+                "<p>성과급 별도</p></td></tr></table>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.introduction == ("모집부문 및 자격요건",)
+        assert sections.requirements == (
+            "- Python 경험",
+            "- 급여",
+            "- 면접 후 결정",
+            "- 기본급 협의",
+            "- 성과급 별도",
+        )
+
+    def test_extract_jd_sections_keeps_section_headings_inside_a_condition_row(self) -> None:
+        # A section heading inside a condition row still switches the section.
+        # Such a row is not moved, so the result matches the parser before
+        # condition rows were handled and the items after it land in 우대사항.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<h2>모집부문 및 자격요건</h2>"
+                "<p>주요업무</p><p>- API 개발</p>"
+                "<p>자격요건</p><p>- Python</p>"
+                "<table><tr><td>근무지</td><td><p>서울</p><p>우대사항</p><p>- AWS</p></td></tr></table>"
+                "<p>- Kafka</p>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.requirements == ("- Python", "- 근무지", "- 서울")
+        assert sections.preferred == ("- AWS", "- Kafka")
+
     def test_extract_jd_sections_moves_an_inline_condition_row_out_of_requirements(self) -> None:
         # A condition row whose label and value share one line is still a
         # condition row. The plain section labels make the line parser read it.

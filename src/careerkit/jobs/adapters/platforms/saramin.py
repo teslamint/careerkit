@@ -215,9 +215,23 @@ def _is_condition_row_label(label: str) -> bool:
     return label in _CONDITION_ROW_LABELS or label.endswith("전형절차")
 
 
+def _is_plain_condition_value(value_html: str) -> bool:
+    # A value holding its own table cannot be bounded by the first row end, and
+    # a value holding a section heading must keep switching sections. Such rows
+    # are left unmarked, so the line parser reads them as before.
+    if re.search(r"<table\b", value_html, re.IGNORECASE):
+        return False
+    return not any(
+        heading in _SECTION_ALIASES or heading in _SECTION_BOUNDARIES or heading in _CONDITION_HEADINGS
+        for heading in map(_normalize_saramin_heading, _fragment_lines(value_html))
+    )
+
+
 def _mark_condition_rows(body_html: str) -> str:
     def mark(match: re.Match[str]) -> str:
         if not _is_condition_row_label(_normalize_saramin_heading(match.group(1))):
+            return match.group(0)
+        if not _is_plain_condition_value(match.group(2)):
             return match.group(0)
         return f"<p>{_CONDITION_ROW_START}</p>{match.group(0)}<p>{_CONDITION_ROW_END}</p>"
 
