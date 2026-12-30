@@ -181,6 +181,45 @@ def _body_html(html: str, job_id: str) -> str:
     return decoded
 
 
+# A two-column body table puts each row's label in its first cell. The label
+# text only becomes a line of its own when the content cell starts a new line.
+# Only these condition labels end a section: other labels (a required-skills
+# label, a job track) introduce requirement rows of their own.
+_CONDITION_ROW_LABELS = frozenset(
+    {
+        "고용형태",
+        "근무형태",
+        "급여",
+        "연봉",
+        "근무지",
+        "근무지역",
+        "근무시간",
+        "근무요일/시간",
+        "모집인원",
+        "채용인원",
+        "접수방법",
+        "접수기간",
+    }
+)
+_TABLE_ROW_LABEL_RE = re.compile(
+    r"<tr[^>]*>\s*<t[dh][^>]*>((?:(?!</?t[dhr]\b).)*?)</t[dh]>\s*<t[dh]\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _is_condition_row_label(label: str) -> bool:
+    # "기술 스택 · 전형 절차" style labels join the process with another item.
+    return label in _CONDITION_ROW_LABELS or label.endswith("전형절차")
+
+
+def _table_row_labels(body_html: str) -> frozenset[str]:
+    return frozenset(
+        label
+        for label in (_normalize_saramin_heading(match.group(1)) for match in _TABLE_ROW_LABEL_RE.finditer(body_html))
+        if _is_condition_row_label(label)
+    )
+
+
 def _sections_from_body_lines(body_html: str) -> SaraminJDSections:
     sections: dict[str, list[str]] = {
         "introduction": [],
@@ -188,6 +227,7 @@ def _sections_from_body_lines(body_html: str) -> SaraminJDSections:
         "requirements": [],
         "preferred": [],
     }
+    row_labels = _table_row_labels(body_html)
     active_section: str | None = None
     saw_section = False
     for line in _fragment_lines(body_html):
@@ -198,6 +238,13 @@ def _sections_from_body_lines(body_html: str) -> SaraminJDSections:
             continue
         if heading in _CONDITION_HEADINGS and saw_section:
             active_section = "introduction"
+            continue
+        if heading in row_labels and heading not in _SECTION_BOUNDARIES and saw_section:
+            # A table row labelled with a working condition or the process ends
+            # the open section. Its rows are kept in 포지션 소개, label included,
+            # for screening to read.
+            active_section = "introduction"
+            sections["introduction"].append(_strip_source_bullet(line))
             continue
         if heading in _SECTION_BOUNDARIES:
             active_section = None

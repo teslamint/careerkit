@@ -1084,6 +1084,75 @@ class TestSaraminSectionExtraction:
         assert "- 학력 대졸 이상" in requirements
         assert "근무형태 계약직" in sections.introduction
 
+    def test_extract_jd_sections_ends_a_section_at_a_condition_table_row_label(self) -> None:
+        # Some postings lay the body out as a two-column table: a label cell and
+        # a content cell per row. Rows labelled with a condition (employment
+        # type, pay, location) or the process must not continue 우대사항, and
+        # their text must stay in the JD for screening.
+        def row(label: str, content: str) -> str:
+            return f'<tr><td class="lbl">{label}</td><td class="cnt">{content}</td></tr>'
+
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<h2>포지션 및 자격요건</h2><table><tbody>"
+                + row("주요 업무", "<ul><li>- API 개발</li></ul>")
+                + row("지원 자격", "<ul><li>- Python 경험</li></ul>")
+                + row("우대 사항", "<ul><li>- AWS 경험</li></ul>")
+                + row("기술 스택 · 전형 절차", "<div><span>Python</span><span>Redis</span></div>"
+                      "<div><span>서류</span> <span>→</span> <span>면접</span></div>")
+                + row("고용형태", "<div><span>프리랜서</span></div>")
+                + row("급여", "<div><span>면접 후 결정</span></div>")
+                + row("근무지", "<div><span>재택 근무</span></div>")
+                + "</tbody></table><h2>유의사항</h2><p>허위사실이 발견될 경우 채용이 취소될 수 있습니다.</p>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.main_duties == ("- API 개발",)
+        assert sections.requirements == ("- Python 경험",)
+        assert sections.preferred == ("- AWS 경험",)
+        assert "프리랜서" in sections.introduction
+        assert "면접 후 결정" in sections.introduction
+        assert "재택 근무" in sections.introduction
+
+    def test_extract_jd_sections_keeps_rows_under_a_non_condition_table_label(self) -> None:
+        # A label that is not a working condition, such as "필수 경험과 역량",
+        # introduces requirement rows of its own and must not end the section.
+        def row(label: str, content: str) -> str:
+            return f'<tr><td class="lbl">{label}</td><td class="cnt">{content}</td></tr>'
+
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<h2>포지션 및 자격요건</h2><table><tbody>"
+                + row("주요 업무", "<ul><li>- API 개발</li></ul>")
+                + row("지원 자격", "<ul><li>- Python 경험</li></ul>")
+                + row("필수 경험과 역량", "<ul><li>- Docker 경험</li></ul>")
+                + "</tbody></table>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.requirements == ("- Python 경험", "- 필수 경험과 역량", "- Docker 경험")
+
+    def test_extract_jd_sections_keeps_label_cells_sharing_a_line_with_their_value(self) -> None:
+        # A label cell followed by an inline value forms one line, not a label
+        # line. That line stays in the open section, unchanged.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<h2>자격요건</h2><p>- Python 경험</p>"
+                "<table><tr><td>급여</td><td>면접 후 결정</td></tr></table>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.requirements == ("- Python 경험", "급여 면접 후 결정")
+
     def test_extract_jd_sections_reads_plain_text_sections_inside_generic_headings(self) -> None:
         html = _detail_html(
             job_id="123",

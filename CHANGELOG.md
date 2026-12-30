@@ -29,6 +29,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - Remove the unreachable semantic screening validator and its dead gate tests (#35).
 
 ### Fixed
+- A Saramin posting laid out as a two-column table no longer files its employment type, pay, location, headcount, or process rows under the section above them. Those rows end the section and stay in 포지션 소개 for screening (#80).
 - The requirement manifest reads U+318D (HANGUL LETTER ARAEA) as a list marker, with or without a following space. A posting that wrote every requirement with that glyph had produced no assessable requirement and could not be screened (#78).
 - `screening lint` no longer raises `stack-cut-review` for a line that says stack mismatch was *not* the cut reason, and skips `crypto-industry-recommended` for closed postings (#66).
 - A `num_ctx` field in `LOCAL_LLM_REQUEST_OPTIONS` no longer reaches the prompt-size warning: a string value raised `TypeError` after a successful response and lost it, and an integer value warned against a server-side window this code cannot know (#64).
