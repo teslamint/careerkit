@@ -1256,6 +1256,44 @@ class TestSaraminSectionExtraction:
         assert sections.requirements == ("- Python", "- 근무지", "- 서울")
         assert sections.preferred == ("- AWS", "- Kafka")
 
+    def test_extract_jd_sections_reads_multi_column_condition_rows_as_before(self) -> None:
+        # A row with more than one value cell is a table with column headers,
+        # not a label and its value. It is read as before, column by column.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<h2>모집부문 및 자격요건</h2>"
+                "<p>주요업무</p><p>- API 개발</p>"
+                "<p>자격요건</p><p>- Python 경험</p>"
+                "<table><tr><th>모집인원</th><th>필수 역량</th><th>경력</th></tr>"
+                "<tr><td>1명</td><td>Docker 경험</td><td>3년</td></tr></table>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.requirements == (
+            "- Python 경험",
+            "- 모집인원 필수 역량 경력",
+            "- 1명 Docker 경험 3년",
+        )
+
+    def test_extract_jd_sections_reads_a_single_cell_condition_row_as_before(self) -> None:
+        # A one-cell row (a heading placed in a table) has no value cell.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<h2>모집부문 및 자격요건</h2>"
+                "<p>주요업무</p><p>- API 개발</p>"
+                "<p>자격요건</p><p>- Python 경험</p>"
+                "<table><tr><td>근무지</td></tr></table><p>- Docker 경험</p>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.requirements == ("- Python 경험", "- 근무지", "- Docker 경험")
+
     def test_extract_jd_sections_moves_an_inline_condition_row_out_of_requirements(self) -> None:
         # A condition row whose label and value share one line is still a
         # condition row. The plain section labels make the line parser read it.

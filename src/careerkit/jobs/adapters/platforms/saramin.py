@@ -200,8 +200,11 @@ _CONDITION_ROW_LABELS = frozenset(
         "접수기간",
     }
 )
+# Exactly two cells: a label cell, then one value cell that holds no cell of its
+# own. A header row with more columns, or a one-cell row, is not a label/value pair.
 _TABLE_ROW_RE = re.compile(
-    r"<tr[^>]*>\s*<t[dh][^>]*>((?:(?!</?t[dhr]\b).)*?)</t[dh]>(.*?)</tr>",
+    r"<tr[^>]*>\s*<t[dh][^>]*>((?:(?!</?t[dhr]\b).)*?)</t[dh]>"
+    r"\s*<t[dh][^>]*>((?:(?!</?t[dhr]\b).)*?)</t[dh]>\s*</tr>",
     re.IGNORECASE | re.DOTALL,
 )
 # Private-use characters cannot occur in posting text, so these mark the start
@@ -216,11 +219,9 @@ def _is_condition_row_label(label: str) -> bool:
 
 
 def _is_plain_condition_value(value_html: str) -> bool:
-    # A value holding its own table cannot be bounded by the first row end, and
-    # a value holding a section heading must keep switching sections. Such rows
-    # are left unmarked, so the line parser reads them as before.
-    if re.search(r"<table\b", value_html, re.IGNORECASE):
-        return False
+    # A value holding a section heading must keep switching sections, so such a
+    # row is left unmarked and the line parser reads it as before. A value with a
+    # nested table never matches the row pattern.
     return not any(
         heading in _SECTION_ALIASES or heading in _SECTION_BOUNDARIES or heading in _CONDITION_HEADINGS
         for heading in map(_normalize_saramin_heading, _fragment_lines(value_html))
