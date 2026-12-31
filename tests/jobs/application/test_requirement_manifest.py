@@ -217,6 +217,23 @@ Docker 사용 경험
     assert manifest.ambiguous_qualifications is False
 
 
+def test_plain_lines_before_a_square_section_divider_are_items() -> None:
+    manifest = extract_requirement_manifest(
+        """
+## 자격 요건
+[기술 역량]
+Python 개발 경험
+■ 우대사항
+- Docker 사용 경험
+""".strip()
+    )
+
+    assert [(item.kind, item.text) for item in manifest.parents] == [
+        (RequirementKind.REQUIRED, "Python 개발 경험"),
+        (RequirementKind.PREFERRED, "Docker 사용 경험"),
+    ]
+
+
 def test_plain_lines_under_a_section_label_in_the_introduction_stay_out() -> None:
     manifest = extract_requirement_manifest(
         """

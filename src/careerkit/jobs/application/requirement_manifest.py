@@ -228,13 +228,20 @@ def _unmarked_bracket_blocks(jd_markdown: str) -> frozenset[int]:
         stripped = raw_line.strip()
         if not stripped:
             continue
-        if HEADING_RE.match(stripped) or BRACKET_HEADING_RE.match(raw_line.rstrip()):
+        bullet = BULLET_RE.match(raw_line.rstrip())
+        # `■ 우대사항` divides sections in the extraction loop, so it ends the block here too.
+        square_divider = (
+            bullet is not None
+            and bullet.group("marker") in SQUARE_MARKERS
+            and _normalize_heading(bullet.group("text").strip()) in SECTION_KINDS
+        )
+        if HEADING_RE.match(stripped) or BRACKET_HEADING_RE.match(raw_line.rstrip()) or square_divider:
             if block_start is not None and has_plain and not has_marker:
                 result.add(block_start)
             block_start = line_start if BRACKET_HEADING_RE.match(raw_line.rstrip()) else None
             has_plain = has_marker = False
             continue
-        if BULLET_RE.match(raw_line.rstrip()) or NUMBERED_RE.match(raw_line.rstrip()):
+        if bullet or NUMBERED_RE.match(raw_line.rstrip()):
             has_marker = True
         else:
             has_plain = True
