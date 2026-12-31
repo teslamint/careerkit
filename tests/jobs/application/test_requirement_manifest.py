@@ -195,6 +195,91 @@ def test_extract_requirement_manifest_ignores_unknown_headings_and_administrativ
     assert manifest.ambiguous_qualifications is False
 
 
+def test_plain_lines_under_a_requirement_subgroup_label_are_items() -> None:
+    manifest = extract_requirement_manifest(
+        """
+## 자격 요건
+[기술 역량]
+Python 개발 경험
+SQL 작성 경험
+
+## 우대사항
+[우대 사항]
+Docker 사용 경험
+""".strip()
+    )
+
+    assert [(item.kind, item.text) for item in manifest.parents] == [
+        (RequirementKind.REQUIRED, "Python 개발 경험"),
+        (RequirementKind.REQUIRED, "SQL 작성 경험"),
+        (RequirementKind.PREFERRED, "Docker 사용 경험"),
+    ]
+    assert manifest.ambiguous_qualifications is False
+
+
+def test_plain_lines_before_a_square_section_divider_are_items() -> None:
+    manifest = extract_requirement_manifest(
+        """
+## 자격 요건
+[기술 역량]
+Python 개발 경험
+■ 우대사항
+- Docker 사용 경험
+""".strip()
+    )
+
+    assert [(item.kind, item.text) for item in manifest.parents] == [
+        (RequirementKind.REQUIRED, "Python 개발 경험"),
+        (RequirementKind.PREFERRED, "Docker 사용 경험"),
+    ]
+
+
+def test_plain_lines_under_a_section_label_in_the_introduction_stay_out() -> None:
+    manifest = extract_requirement_manifest(
+        """
+## 포지션 소개
+[이런 분과 함께하고 싶습니다]
+함께 성장할 분을 찾습니다.
+채용 플랫폼에서 예상 면접 질문을 확인해 보세요!
+
+## 자격 요건
+- 백엔드 개발 경력 5년 이상
+""".strip()
+    )
+
+    assert [item.text for item in manifest.parents] == ["백엔드 개발 경력 5년 이상"]
+
+
+def test_plain_lines_mixed_with_bullets_under_a_label_stay_out() -> None:
+    manifest = extract_requirement_manifest(
+        """
+## 자격 요건
+[필수 역량]
+아래 조건을 모두 갖춘 분을 찾습니다.
+- 백엔드 개발 경력 5년 이상
+""".strip()
+    )
+
+    assert [item.text for item in manifest.parents] == ["백엔드 개발 경력 5년 이상"]
+    assert manifest.ambiguous_qualifications is True
+
+
+def test_plain_lines_after_a_closing_bracket_label_stay_out() -> None:
+    manifest = extract_requirement_manifest(
+        """
+## 자격 요건
+[필수 역량]
+백엔드 개발 경력 5년 이상
+
+[근무 조건]
+정규직
+""".strip()
+    )
+
+    assert [item.text for item in manifest.parents] == ["백엔드 개발 경력 5년 이상"]
+    assert manifest.ambiguous_qualifications is True
+
+
 def test_extract_requirement_manifest_keeps_plain_required_lines_ambiguous_even_with_decisive_markers() -> None:
     manifest = extract_requirement_manifest(
         """

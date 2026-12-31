@@ -216,6 +216,40 @@ def _make_child_item(
     )
 
 
+def _unmarked_bracket_blocks(jd_markdown: str) -> frozenset[int]:
+    """Offsets of `[...]` label lines whose block has plain lines and no bullet or numbered line."""
+    result: set[int] = set()
+    block_start: int | None = None
+    has_plain = has_marker = False
+    offset = 0
+    for raw_line in jd_markdown.splitlines():
+        line_start = offset
+        offset += len(raw_line) + 1
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        bullet = BULLET_RE.match(raw_line.rstrip())
+        # `■ 우대사항` divides sections in the extraction loop, so it ends the block here too.
+        square_divider = (
+            bullet is not None
+            and bullet.group("marker") in SQUARE_MARKERS
+            and _normalize_heading(bullet.group("text").strip()) in SECTION_KINDS
+        )
+        if HEADING_RE.match(stripped) or BRACKET_HEADING_RE.match(raw_line.rstrip()) or square_divider:
+            if block_start is not None and has_plain and not has_marker:
+                result.add(block_start)
+            block_start = line_start if BRACKET_HEADING_RE.match(raw_line.rstrip()) else None
+            has_plain = has_marker = False
+            continue
+        if bullet or NUMBERED_RE.match(raw_line.rstrip()):
+            has_marker = True
+        else:
+            has_plain = True
+    if block_start is not None and has_plain and not has_marker:
+        result.add(block_start)
+    return frozenset(result)
+
+
 def extract_requirement_manifest(jd_markdown: str) -> RequirementManifest:
     drafts: list[_ParentDraft] = []
     current_kind: RequirementKind | None = None
@@ -223,6 +257,14 @@ def extract_requirement_manifest(jd_markdown: str) -> RequirementManifest:
     current_parent_index: int | None = None
     heading_section_started = False
     bracket_subgroups = False
+    # True while a `[...]` label that names a section kind (e.g. `[자격 요건]`, `[우대 사항]`) opens
+    # a block with no bullet or numbered line. Such postings list every item as a plain line. A
+    # subgroup label (`[기술 역량]`) inside `## 자격 요건` qualifies too. The label must sit
+    # under a `##` heading that is itself a section kind: decorative labels such as
+    # `[이런 분과 함께하고 싶습니다]` also appear under `## 포지션 소개` above promotional text.
+    bracket_scope = False
+    heading_kind: RequirementKind | None = None
+    unmarked_blocks = _unmarked_bracket_blocks(jd_markdown)
     ambiguous_qualifications = False
     section_orders = {
         RequirementKind.REQUIRED: 0,
@@ -246,7 +288,9 @@ def extract_requirement_manifest(jd_markdown: str) -> RequirementManifest:
             current_heading = heading_match.group(2).strip()
             current_parent_index = None
             heading_section_started = current_kind is not None
+            heading_kind = current_kind
             bracket_subgroups = False
+            bracket_scope = False
             continue
 
         bracket_match = BRACKET_HEADING_RE.match(line)
@@ -259,6 +303,7 @@ def extract_requirement_manifest(jd_markdown: str) -> RequirementManifest:
                 current_heading = bracket_text
                 heading_section_started = False
                 bracket_subgroups = False
+                bracket_scope = heading_kind is not None and line_start in unmarked_blocks
             elif (
                 current_kind is RequirementKind.REQUIRED
                 and (heading_section_started or bracket_subgroups)
@@ -270,10 +315,12 @@ def extract_requirement_manifest(jd_markdown: str) -> RequirementManifest:
                 # subheadings; later `[...]` lines in that section are subgroups too.
                 bracket_subgroups = True
                 heading_section_started = False
+                bracket_scope = heading_kind is not None and line_start in unmarked_blocks
             else:
                 if current_kind is RequirementKind.REQUIRED:
                     ambiguous_qualifications = True
                 current_kind = None
+                bracket_scope = False
             current_parent_index = None
             continue
 
@@ -290,17 +337,26 @@ def extract_requirement_manifest(jd_markdown: str) -> RequirementManifest:
                 current_heading = divider_text
                 current_parent_index = None
                 bracket_subgroups = False
+                bracket_scope = False
                 continue
 
         if current_kind is None:
             continue
 
         bullet_match = BULLET_RE.match(line) or NUMBERED_RE.match(line)
+        item: tuple[str, int, int, int] | None = None
         if bullet_match:
-            text = bullet_match.group("text").strip()
-            indent = len(bullet_match.group("indent"))
-            text_start = line_start + bullet_match.start("text")
-            text_end = text_start + len(bullet_match.group("text"))
+            item = (
+                bullet_match.group("text").strip(),
+                len(bullet_match.group("indent")),
+                line_start + bullet_match.start("text"),
+                line_start + bullet_match.start("text") + len(bullet_match.group("text")),
+            )
+        elif bracket_scope:
+            plain_start = line_start + len(line) - len(line.lstrip())
+            item = (stripped, 0, plain_start, plain_start + len(stripped))
+        if item is not None:
+            text, indent, text_start, text_end = item
             if _is_information_missing(text) or _is_administrative_requirement(text):
                 continue
             if indent > 0 and current_parent_index is not None:
