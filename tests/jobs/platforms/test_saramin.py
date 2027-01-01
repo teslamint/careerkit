@@ -1039,6 +1039,27 @@ class TestSaraminSectionExtraction:
         assert sections.preferred == ()
         assert "연봉 협의" in sections.introduction
 
+    @pytest.mark.parametrize("tag", ["h2", "strong"])
+    def test_extract_jd_sections_ends_a_heading_block_at_plain_condition_lines(
+        self, tag: str
+    ) -> None:
+        # When the requirement heading is a tag, the boundary and condition
+        # lines under it are plain paragraphs. They still end the block.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                f"<{tag}>자격요건</{tag}><p>- Python 경험</p>"
+                "<p>[근무시간 및 형태]</p><p>주 5일 근무</p>"
+                "<p>전형절차 및 유의사항</p><p>서류 심사</p>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.requirements == ("- Python 경험",)
+        assert "주 5일 근무" in sections.introduction
+        assert "서류 심사" in sections.introduction
+
     def test_extract_jd_sections_reads_duty_detail_label_after_requirements(self) -> None:
         html = _detail_html(
             job_id="123",

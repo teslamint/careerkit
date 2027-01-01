@@ -344,7 +344,28 @@ def _sections_from_body_html(body_html: str) -> SaraminJDSections:
         target = _SECTION_ALIASES.get(heading, "introduction")
         content_start = match.end()
         content_end = matches[index + 1].start() if index + 1 < len(matches) else len(body_html)
-        _append_section(sections, target, _section_lines(body_html[content_start:content_end], target, from_detail=False))
+        content = body_html[content_start:content_end]
+        if target == "introduction":
+            _append_section(sections, target, _section_lines(content, target, from_detail=False))
+            continue
+        # A plain-text boundary or condition line inside a heading's block ends
+        # the section; otherwise hours and process notes written as paragraphs
+        # under an <h2> requirement heading read as requirements. The rest of
+        # the block goes to 포지션 소개 rather than being dropped: this path
+        # used to keep it, and it can carry pay and location that screening reads.
+        segments: list[tuple[str, list[str]]] = [(target, [])]
+        for line in _fragment_lines(content):
+            line_heading = _normalize_saramin_heading(line)
+            if segments[-1][0] != "introduction" and (
+                line_heading in _CONDITION_HEADINGS or line_heading in _SECTION_BOUNDARIES
+            ):
+                segments.append(("introduction", []))
+                if line_heading in _CONDITION_HEADINGS:
+                    continue
+            segments[-1][1].append(line)
+        for segment_target, lines in segments:
+            block = "".join(f"<p>{html_lib.escape(line)}</p>" for line in lines)
+            _append_section(sections, segment_target, _section_lines(block, segment_target, from_detail=False))
     structured_sections = SaraminJDSections(
         introduction=tuple(sections["introduction"]),
         main_duties=tuple(sections["main_duties"]),
