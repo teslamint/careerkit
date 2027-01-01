@@ -983,6 +983,78 @@ class TestSaraminSectionExtraction:
         assert sections.preferred == ()
 
     @pytest.mark.parametrize(
+        ("heading", "section"),
+        [
+            ("필요 요건", "requirements"),
+            ("필요 역량", "requirements"),
+            ("필요 경험", "requirements"),
+            ("필수 역량", "requirements"),
+            ("필수 자격", "requirements"),
+            ("📋 필수 자격요건", "requirements"),
+            ("■ 필수 조건", "requirements"),
+            ("지원 요건", "requirements"),
+            ("우대 역량", "preferred"),
+            ("📋 우대 자격요건", "preferred"),
+        ],
+    )
+    def test_extract_jd_sections_reads_plain_requirement_label_variants(
+        self, heading: str, section: str
+    ) -> None:
+        # Job-board templates name the qualifications block several ways. An
+        # unrecognised label leaves its items under the previous section.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<p>주요업무</p><p>- API 개발</p>"
+                f"<p>{heading}</p><p>- 서버 운영 경험</p>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.main_duties == ("- API 개발",)
+        assert getattr(sections, section) == ("- 서버 운영 경험",)
+
+    def test_extract_jd_sections_keeps_public_board_conditions_out_of_requirements(
+        self,
+    ) -> None:
+        # The public job-board template lists hours, pay and service conditions
+        # after the requirement label, then an unbounded 우대 label and the
+        # application method. None of that is a requirement.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<p>[직무내용]</p><p>- API 개발</p>"
+                "<p>[필수 자격]</p><p>- Spring Boot</p>"
+                "<p>[근무시간 및 형태]</p><p>주 5일 근무</p>"
+                "<p>[급여조건]</p><p>연봉 협의</p>"
+                "<p>[기타 우대내용]</p><p>- 클라우드 경험</p>"
+                "<p>[접수 방법]</p><p>온라인</p>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.requirements == ("- Spring Boot",)
+        assert sections.preferred == ()
+        assert "연봉 협의" in sections.introduction
+
+    def test_extract_jd_sections_reads_duty_detail_label_after_requirements(self) -> None:
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                "<p>지원 요건</p><p>- 백엔드 경력 5년 이상</p>"
+                "<p>직무 상세</p><p>- API 설계와 구현</p>"
+                "<p>유의사항</p><p>- 허위 기재 시 취소</p>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.requirements == ("- 백엔드 경력 5년 이상",)
+        assert sections.main_duties == ("- API 설계와 구현",)
+
+    @pytest.mark.parametrize(
         "heading",
         [
             "🏠 근무조건 및 근무환경",

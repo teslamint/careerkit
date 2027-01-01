@@ -29,6 +29,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - Remove the unreachable semantic screening validator and its dead gate tests (#35).
 
 ### Fixed
+- Saramin extraction recognises more qualification labels (`필요 요건`, `필요 역량`, `필수 역량`, `필수 자격`, `우대 자격요건`, and others measured on live postings) and reads `직무 상세` as duties. Items under an unrecognised label had stayed under 주요 업무, so screening did not assess them as requirements. The public job-board template's `[근무시간 및 형태]` block, with its hours and pay, now goes to 포지션 소개 instead of the requirements (#83).
 - The requirement manifest reads plain lines as items when a `[...]` label that names a section, such as `[기술 역량]` or `[우대 사항]`, opens a block with no bullet or numbered line under a requirement heading. A posting that listed every requirement that way had produced no assessable requirement and could not be screened (#82).
 - A Saramin posting laid out as a two-column table no longer files its employment type, pay, location, headcount, or process rows under the section above them. Those rows end the section and stay in 포지션 소개 for screening (#80).
 - The requirement manifest reads U+318D (HANGUL LETTER ARAEA) as a list marker, with or without a following space. A posting that wrote every requirement with that glyph had produced no assessable requirement and could not be screened (#78).
