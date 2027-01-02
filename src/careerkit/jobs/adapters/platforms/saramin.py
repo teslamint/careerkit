@@ -63,15 +63,28 @@ _SECTION_ALIASES = {
     "주요업무": "main_duties",
     "담당업무": "main_duties",
     "업무내용": "main_duties",
+    "직무상세": "main_duties",
     "자격요건": "requirements",
     "지원자격": "requirements",
     "필수요건": "requirements",
     "필수사항": "requirements",
     "필요역량/경험": "requirements",
+    # Label variants measured on live postings; unrecognised ones left their
+    # items under the previous section (usually 주요 업무).
+    "필요요건": "requirements",
+    "필요역량": "requirements",
+    "필요경험": "requirements",
+    "필수역량": "requirements",
+    "필수자격": "requirements",
+    "필수자격요건": "requirements",
+    "필수조건": "requirements",
+    "지원요건": "requirements",
     "우대사항": "preferred",
     "우대조건": "preferred",
     "우대요건": "preferred",
     "선호역량/경험": "preferred",
+    "우대역량": "preferred",
+    "우대자격요건": "preferred",
 }
 # Saramin's posting template joins these into one heading, so the plain
 # boundary names never match and the rows below them read as requirements.
@@ -79,13 +92,18 @@ _SECTION_ALIASES = {
 # line parser files it under 포지션 소개 instead of dropping it. Bare "제출서류",
 # "접수방법", "급여조건" and "처우" are left out: some postings resume their
 # requirement list after them without a new heading.
-_CONDITION_HEADINGS = frozenset({"근무조건및근무환경", "근무조건및환경"})
+# "근무시간및형태" opens the fixed condition block (hours, pay, licences, military
+# service) of the public job-board template, whose requirement label comes first.
+# Its later "기타우대내용" label is left unmapped: no boundary follows it, so the
+# application and footer lines would be read as 우대 items.
+_CONDITION_HEADINGS = frozenset({"근무조건및근무환경", "근무조건및환경", "근무시간및형태"})
 _SECTION_BOUNDARIES = {
     "근무조건",
     "근무환경",
     *_CONDITION_HEADINGS,
     "전형절차및제출서류",
     "전형절차및접수방법",
+    "전형절차및유의사항",
     "채용절차및접수방법",
     "접수기간및방법",
     "필수제출서류",
@@ -326,7 +344,33 @@ def _sections_from_body_html(body_html: str) -> SaraminJDSections:
         target = _SECTION_ALIASES.get(heading, "introduction")
         content_start = match.end()
         content_end = matches[index + 1].start() if index + 1 < len(matches) else len(body_html)
-        _append_section(sections, target, _section_lines(body_html[content_start:content_end], target, from_detail=False))
+        content = body_html[content_start:content_end]
+        if target == "introduction":
+            _append_section(sections, target, _section_lines(content, target, from_detail=False))
+            continue
+        # A plain-text boundary or condition line inside a heading's block ends
+        # the section; otherwise hours and process notes written as paragraphs
+        # under an <h2> requirement heading read as requirements. The rest of
+        # the block goes to 포지션 소개 rather than being dropped: this path
+        # used to keep it, and it can carry pay and location that screening reads.
+        # A plain section heading starts that section again, so the lines after a
+        # condition block are not all filed as 포지션 소개.
+        segments: list[tuple[str, list[str]]] = [(target, [])]
+        for line in _fragment_lines(content):
+            line_heading = _normalize_saramin_heading(line)
+            if line_heading in _SECTION_ALIASES:
+                segments.append((_SECTION_ALIASES[line_heading], []))
+                continue
+            if segments[-1][0] != "introduction" and (
+                line_heading in _CONDITION_HEADINGS or line_heading in _SECTION_BOUNDARIES
+            ):
+                segments.append(("introduction", []))
+                if line_heading in _CONDITION_HEADINGS:
+                    continue
+            segments[-1][1].append(line)
+        for segment_target, lines in segments:
+            block = "".join(f"<p>{html_lib.escape(line)}</p>" for line in lines)
+            _append_section(sections, segment_target, _section_lines(block, segment_target, from_detail=False))
     structured_sections = SaraminJDSections(
         introduction=tuple(sections["introduction"]),
         main_duties=tuple(sections["main_duties"]),
