@@ -1060,6 +1060,28 @@ class TestSaraminSectionExtraction:
         assert "주 5일 근무" in sections.introduction
         assert "서류 심사" in sections.introduction
 
+    @pytest.mark.parametrize("tag", ["h2", "strong"])
+    def test_extract_jd_sections_reopens_a_section_after_a_plain_boundary(
+        self, tag: str
+    ) -> None:
+        # A plain section heading later in the same tag block starts its own
+        # section again, so a condition line in between does not push the
+        # rest of the requirements into 포지션 소개.
+        html = _detail_html(
+            job_id="123",
+            encoded_body=_encode_body(
+                f"<{tag}>자격요건</{tag}><p>Python 경험</p>"
+                "<p>근무조건</p><p>정규직</p>"
+                "<p>자격요건</p><p>Docker 경험</p>"
+            ),
+        )
+
+        sections = extract_jd_sections(html, "123")
+
+        assert sections.requirements == ("Python 경험", "Docker 경험")
+        assert "정규직" in sections.introduction
+        assert "자격요건" not in sections.introduction
+
     def test_extract_jd_sections_reads_duty_detail_label_after_requirements(self) -> None:
         html = _detail_html(
             job_id="123",

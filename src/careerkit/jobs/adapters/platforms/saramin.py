@@ -353,9 +353,14 @@ def _sections_from_body_html(body_html: str) -> SaraminJDSections:
         # under an <h2> requirement heading read as requirements. The rest of
         # the block goes to 포지션 소개 rather than being dropped: this path
         # used to keep it, and it can carry pay and location that screening reads.
+        # A plain section heading starts that section again, so the lines after a
+        # condition block are not all filed as 포지션 소개.
         segments: list[tuple[str, list[str]]] = [(target, [])]
         for line in _fragment_lines(content):
             line_heading = _normalize_saramin_heading(line)
+            if line_heading in _SECTION_ALIASES:
+                segments.append((_SECTION_ALIASES[line_heading], []))
+                continue
             if segments[-1][0] != "introduction" and (
                 line_heading in _CONDITION_HEADINGS or line_heading in _SECTION_BOUNDARIES
             ):
